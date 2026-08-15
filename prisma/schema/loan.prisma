@@ -1,0 +1,390 @@
+// =============================================================================
+// Contracts, disbursement, loan accounts and the financial ledger
+//
+// This is where an approved application becomes money owed. The governing rule
+// for everything below: **balances are derived, never authoritative**.
+//
+// A mutable `outstandingBalance` column that code increments and decrements is
+// the single most common way a loan book stops reconciling. One missed update,
+// one partial failure, one concurrent write, and the number is wrong with
+// nothing to show why. Here the ledger is the truth — an append-only series of
+// immutable entries — and any balance is the sum of its entries. The cached
+// figures on LoanAccount exist for query speed and carry the entry they were
+// computed through, so a mismatch is detectable rather than invisible.
+// =============================================================================
+
+enum ContractStatus {
+  DRAFT
+  /// Issued to the customer, awaiting signature.
+  PENDING_SIGNATURE
+  SIGNED
+  /// Superseded by a re-issued contract (amended terms).
+  VOIDED
+  EXPIRED
+
+  @@map("contract_status")
+}
+
+/// The loan agreement.
+///
+/// Terms are snapshotted onto the contract rather than read through to the
+/// application, because the contract is the document the borrower signed. If a
+/// later correction changes the application, the signed terms must not move
+/// with it.
+model Contract {
+  id             String         @id @default(uuid(7))
+  contractNumber String         @unique
+  status         ContractStatus @default(DRAFT)
+
+  applicationId String          @unique
+  application   LoanApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+
+  // --- Snapshotted terms ----------------------------------------------------
+  principal        Decimal @db.Decimal(20, 4)
+  annualRate       Decimal @db.Decimal(9, 6)
+  termMonths       Int
+  instalment       Decimal @db.Decimal(20, 4)
+  totalInterest    Decimal @db.Decimal(20, 4)
+  totalRepayable   Decimal @db.Decimal(20, 4)
+  /// All-in cost, as disclosed. Stored because the disclosure is part of the
+  /// agreement, not a figure to be recomputed later under different rules.
+  effectiveAnnualRate Decimal @db.Decimal(9, 6)
+  currency         String  @db.Char(3)
+
+  /// SHA-256 of the rendered document, so the signed text is provable.
+  documentHash String?
+  documentId   String?
+
+  issuedAt   DateTime?
+  expiresAt  DateTime?
+  signedAt   DateTime?
+  voidedAt   DateTime?
+  voidReason String?
+
+  signatures ContractSignature[]
+  loanAccount LoanAccount?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, issuedAt])
+  @@map("contract")
+}
+
+enum SignatureMethod {
+  /// Typed name plus explicit acceptance, captured with IP and timestamp.
+  ELECTRONIC_ACCEPTANCE
+  DRAWN_SIGNATURE
+  /// Signed on paper and scanned back in.
+  WET_SIGNATURE_SCANNED
+  /// Third-party e-signature provider.
+  EXTERNAL_PROVIDER
+
+  @@map("signature_method")
+}
+
+/// One party's signature. Append-only: a re-signature is a new row.
+model ContractSignature {
+  id         String   @id @default(uuid(7))
+  contractId String
+  contract   Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  customerId String
+  /// PRIMARY_BORROWER | CO_BORROWER | GUARANTOR | SPOUSE_CONSENT
+  partyRole  String
+
+  method SignatureMethod
+
+  /// What the signatory typed, for electronic acceptance.
+  signatoryName String
+  /// Hash of the document version actually presented at signing — the evidence
+  /// that they signed *this* text.
+  documentHash  String
+
+  ipAddress String?
+  userAgent String?
+  /// Provider envelope reference, where an external provider was used.
+  providerReference String?
+
+  signedAt DateTime @default(now())
+
+  @@index([contractId, signedAt])
+  @@index([customerId])
+  @@map("contract_signature")
+}
+
+enum DisbursementStatus {
+  PENDING
+  /// Submitted to the payment rail, awaiting confirmation.
+  IN_TRANSIT
+  SETTLED
+  FAILED
+  /// Reversed after settlement.
+  RETURNED
+
+  @@map("disbursement_status")
+}
+
+enum DisbursementMethod {
+  BANK_TRANSFER
+  INSTAPAY
+  PESONET
+  CHEQUE
+  CASH
+  /// Straight to a dealer for vehicle finance.
+  DEALER_PAYMENT
+
+  @@map("disbursement_method")
+}
+
+/// A release of funds.
+///
+/// Money movement is idempotent by construction: `idempotencyKey` is unique, so
+/// a retried release cannot pay twice however many times the request arrives.
+model Disbursement {
+  id     String             @id @default(uuid(7))
+  status DisbursementStatus @default(PENDING)
+  method DisbursementMethod
+
+  loanAccountId String
+  loanAccount   LoanAccount @relation(fields: [loanAccountId], references: [id], onDelete: Restrict)
+
+  /// The tranche number for staged construction lending; 1 for a single release.
+  trancheNumber Int @default(1)
+
+  /// Gross amount released before deductions.
+  grossAmount Decimal @db.Decimal(20, 4)
+  /// Fees taken out of the proceeds.
+  deductions  Decimal @default(0) @db.Decimal(20, 4)
+  /// What actually reaches the beneficiary.
+  netAmount   Decimal @db.Decimal(20, 4)
+  currency    String  @db.Char(3)
+
+  // --- Beneficiary ----------------------------------------------------------
+  beneficiaryName String
+  beneficiaryBank String?
+  /// Encrypted at the application layer, like every other account number.
+  beneficiaryAccountCiphertext String?
+  encryptionKeyVersion         Int?
+  beneficiaryAccountLast4      String? @db.Char(4)
+
+  // --- Rail -----------------------------------------------------------------
+  provider          String?
+  providerReference String?
+  providerResponse  Json?
+  failureReason     String?
+
+  /// The guarantee against paying twice. See the API's idempotency handling.
+  idempotencyKey String @unique
+
+  preparedByStaffId String?
+  releasedByStaffId String?
+
+  requestedAt DateTime  @default(now())
+  releasedAt  DateTime?
+  settledAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([loanAccountId, status])
+  @@index([status, requestedAt])
+  @@map("disbursement")
+}
+
+enum LoanAccountStatus {
+  /// Booked but not yet funded.
+  PENDING_DISBURSEMENT
+  ACTIVE
+  /// Fully repaid.
+  CLOSED
+  /// Settled early for less than the full balance.
+  SETTLED
+  WRITTEN_OFF
+  RESTRUCTURED
+
+  @@map("loan_account_status")
+}
+
+/// The booked loan.
+///
+/// The cached balances here are exactly that — a cache. Each is accompanied by
+/// `balancesAsOfEntryId`, the ledger entry they were computed through, so a
+/// reconciliation job can recompute from the ledger and prove they agree.
+model LoanAccount {
+  id         String            @id @default(uuid(7))
+  loanNumber String            @unique
+  status     LoanAccountStatus @default(PENDING_DISBURSEMENT)
+
+  contractId String   @unique
+  contract   Contract @relation(fields: [contractId], references: [id], onDelete: Restrict)
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  branchId String?
+
+  // --- Booked terms ---------------------------------------------------------
+  principal      Decimal @db.Decimal(20, 4)
+  annualRate     Decimal @db.Decimal(9, 6)
+  termMonths     Int
+  instalment     Decimal @db.Decimal(20, 4)
+  currency       String  @db.Char(3)
+  interestMethod InterestMethod
+  repaymentFrequency RepaymentFrequency
+
+  // --- Cached balances ------------------------------------------------------
+  /// Sum of ledger principal movements. Derived, never authoritative.
+  principalBalance Decimal @default(0) @db.Decimal(20, 4)
+  interestBalance  Decimal @default(0) @db.Decimal(20, 4)
+  feeBalance       Decimal @default(0) @db.Decimal(20, 4)
+  penaltyBalance   Decimal @default(0) @db.Decimal(20, 4)
+  totalPaid        Decimal @default(0) @db.Decimal(20, 4)
+
+  /// The ledger entry these balances were computed through. A reconciliation
+  /// job replays from the ledger and compares; a mismatch is a detectable
+  /// defect rather than a silently wrong number.
+  balancesAsOfEntryId String?
+
+  // --- Dates ----------------------------------------------------------------
+  disbursedAt   DateTime?
+  firstDueDate  DateTime? @db.Date
+  maturityDate  DateTime? @db.Date
+  lastPaymentAt DateTime?
+  closedAt      DateTime?
+
+  /// Days past due, refreshed by the delinquency job.
+  daysPastDue Int @default(0)
+
+  schedule      ScheduleEntry[]
+  ledgerEntries LedgerEntry[]
+  disbursements Disbursement[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([customerId, status])
+  @@index([status, daysPastDue])
+  @@index([branchId, status])
+  @@map("loan_account")
+}
+
+/// One row of the amortisation schedule.
+///
+/// Written once at booking and not recalculated: the schedule is what the
+/// borrower agreed to. Restructuring supersedes a schedule wholesale rather than
+/// editing rows, so the original stays provable.
+model ScheduleEntry {
+  id            String      @id @default(uuid(7))
+  loanAccountId String
+  loanAccount   LoanAccount @relation(fields: [loanAccountId], references: [id], onDelete: Cascade)
+
+  periodNumber Int
+  dueDate      DateTime @db.Date
+
+  openingBalance Decimal @db.Decimal(20, 4)
+  instalment     Decimal @db.Decimal(20, 4)
+  principal      Decimal @db.Decimal(20, 4)
+  interest       Decimal @db.Decimal(20, 4)
+  closingBalance Decimal @db.Decimal(20, 4)
+
+  // --- Settlement -----------------------------------------------------------
+  principalPaid Decimal @default(0) @db.Decimal(20, 4)
+  interestPaid  Decimal @default(0) @db.Decimal(20, 4)
+  penaltyCharged Decimal @default(0) @db.Decimal(20, 4)
+  penaltyPaid   Decimal @default(0) @db.Decimal(20, 4)
+
+  /// True once principal and interest for the period are fully settled.
+  isSettled Boolean   @default(false)
+  settledAt DateTime?
+
+  /// Which revision of the schedule this belongs to. Restructuring increments
+  /// it; the previous rows remain for the record.
+  revision Int @default(1)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([loanAccountId, revision, periodNumber])
+  @@index([loanAccountId, dueDate])
+  @@index([dueDate, isSettled])
+  @@map("schedule_entry")
+}
+
+enum LedgerEntryType {
+  DISBURSEMENT
+  PRINCIPAL_PAYMENT
+  INTEREST_PAYMENT
+  FEE_CHARGE
+  FEE_PAYMENT
+  PENALTY_CHARGE
+  PENALTY_PAYMENT
+  PENALTY_WAIVER
+  INTEREST_ACCRUAL
+  WRITE_OFF
+  /// Reverses an earlier entry. Never a deletion.
+  REVERSAL
+  ADJUSTMENT
+
+  @@map("ledger_entry_type")
+}
+
+/// The financial ledger. Append-only, enforced by a database trigger.
+///
+/// Every movement of value on a loan is one row here, and rows are never
+/// updated or deleted. A mistake is corrected by posting a REVERSAL that points
+/// at the entry it reverses — so the error and its correction are both visible,
+/// which is what an auditor needs and what a mutable row destroys.
+///
+/// `direction` follows the loan's perspective: DEBIT increases what the borrower
+/// owes (a disbursement, a fee), CREDIT reduces it (a payment). Recording the
+/// sign explicitly rather than relying on a negative amount means a query that
+/// forgets the sign convention cannot silently produce a nonsense total.
+model LedgerEntry {
+  id            String      @id @default(uuid(7))
+  loanAccountId String
+  loanAccount   LoanAccount @relation(fields: [loanAccountId], references: [id], onDelete: Restrict)
+
+  /// Monotonic per loan account, assigned inside the posting transaction. Gives
+  /// the ledger a total order independent of timestamp collisions.
+  sequenceNumber Int
+
+  type      LedgerEntryType
+  /// DEBIT | CREDIT
+  direction String
+
+  amount   Decimal @db.Decimal(20, 4)
+  currency String  @db.Char(3)
+
+  /// Running balance after this entry, for statement rendering without
+  /// replaying the whole ledger.
+  balanceAfter Decimal @db.Decimal(20, 4)
+
+  /// When it happened in the business sense, which may differ from when it was
+  /// recorded — a payment made on Friday and posted on Monday accrues interest
+  /// to Friday.
+  effectiveDate DateTime @db.Date
+  postedAt      DateTime @default(now())
+
+  /// What caused this entry: a disbursement, a payment, an accrual run.
+  sourceType String
+  sourceId   String?
+
+  /// The entry this one reverses, for REVERSAL rows.
+  reversesEntryId String?
+
+  /// Which schedule period it settles, where applicable.
+  scheduleEntryId String?
+
+  description String?
+
+  postedByStaffId String?
+  postedBySystem  String?
+  correlationId   String?
+
+  @@unique([loanAccountId, sequenceNumber])
+  @@index([loanAccountId, effectiveDate])
+  @@index([type, effectiveDate])
+  @@index([sourceType, sourceId])
+  @@map("ledger_entry")
+}

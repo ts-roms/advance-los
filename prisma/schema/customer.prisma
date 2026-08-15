@@ -101,6 +101,7 @@ model Customer {
   sessions         CustomerSession[]
   applicationRoles ApplicationParty[]
   documents        Document[]
+  loanAccounts     LoanAccount[]
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt

@@ -11,6 +11,8 @@ import { CustomerModule } from '@los/customer';
 import { StorageModule } from '@los/storage';
 import { DocumentsModule } from '@los/documents';
 import { CreditModule } from '@los/credit';
+import { PaymentsModule } from '@los/payments';
+import { LoansModule } from '@los/loans';
 import { WorkflowModule } from '@los/workflow';
 import { validateEnvironment } from '../config/environment';
 import { CorrelationIdMiddleware } from '../common/correlation-id.middleware';
@@ -39,6 +41,8 @@ import { HealthController } from './health.controller';
     DocumentsModule,
     WorkflowModule,
     CreditModule,
+    PaymentsModule,
+    LoansModule,
     LoanProductsModule,
     LoanApplicationsModule,
   ],

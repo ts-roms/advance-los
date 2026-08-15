@@ -1,0 +1,26 @@
+{
+  "name": "@los/payments",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "payments",
+    "sourceRoot": "libs/payments/src",
+    "projectType": "library",
+    "tags": [
+      "type:infra",
+      "tier:1",
+      "platform:node",
+      "scope:platform"
+    ],
+    "targets": {
+      "typecheck": {
+        "executor": "nx:run-commands",
+        "options": {
+          "cwd": "libs/payments",
+          "command": "tsc --noEmit -p tsconfig.lib.json"
+        }
+      }
+    }
+  },
+  "dependencies": {}
+}

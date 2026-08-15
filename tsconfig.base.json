@@ -2,11 +2,7 @@
   "compileOnSave": false,
   "compilerOptions": {
     "target": "ES2022",
-    "lib": [
-      "ES2023",
-      "DOM",
-      "DOM.Iterable"
-    ],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "esModuleInterop": true,
@@ -38,67 +34,27 @@
     "baseUrl": ".",
     "rootDir": ".",
     "paths": {
-      "@los/shared": [
-        "./libs/shared/src/index.ts"
-      ],
-      "@los/validation": [
-        "./libs/validation/src/index.ts"
-      ],
-      "@los/permissions": [
-        "./libs/permissions/src/index.ts"
-      ],
-      "@los/rules": [
-        "./libs/rules/src/index.ts"
-      ],
-      "@los/database": [
-        "./libs/database/src/index.ts"
-      ],
-      "@los/auth": [
-        "./libs/auth/src/index.ts"
-      ],
-      "@los/audit": [
-        "./libs/audit/src/index.ts"
-      ],
-      "@los/storage": [
-        "./libs/storage/src/index.ts"
-      ],
-      "@los/customer": [
-        "./libs/customer/src/index.ts"
-      ],
-      "@los/kyc": [
-        "./libs/kyc/src/index.ts"
-      ],
-      "@los/loan-products": [
-        "./libs/loan-products/src/index.ts"
-      ],
-      "@los/documents": [
-        "./libs/documents/src/index.ts"
-      ],
-      "@los/loan-applications": [
-        "./libs/loan-applications/src/index.ts"
-      ],
-      "@los/ui": [
-        "./libs/ui/src/index.ts"
-      ],
-      "@los/api-client": [
-        "./libs/api-client/src/index.ts"
-      ],
-      "@los/credit": [
-        "./libs/credit/src/index.ts"
-      ],
-      "@los/workflow": [
-        "./libs/workflow/src/index.ts"
-      ],
-      "@los/workflow-defs": [
-        "./libs/workflow/src/workflows/index.ts"
-      ]
+      "@los/shared": ["./libs/shared/src/index.ts"],
+      "@los/validation": ["./libs/validation/src/index.ts"],
+      "@los/permissions": ["./libs/permissions/src/index.ts"],
+      "@los/rules": ["./libs/rules/src/index.ts"],
+      "@los/database": ["./libs/database/src/index.ts"],
+      "@los/auth": ["./libs/auth/src/index.ts"],
+      "@los/audit": ["./libs/audit/src/index.ts"],
+      "@los/storage": ["./libs/storage/src/index.ts"],
+      "@los/customer": ["./libs/customer/src/index.ts"],
+      "@los/kyc": ["./libs/kyc/src/index.ts"],
+      "@los/loan-products": ["./libs/loan-products/src/index.ts"],
+      "@los/documents": ["./libs/documents/src/index.ts"],
+      "@los/loan-applications": ["./libs/loan-applications/src/index.ts"],
+      "@los/ui": ["./libs/ui/src/index.ts"],
+      "@los/api-client": ["./libs/api-client/src/index.ts"],
+      "@los/credit": ["./libs/credit/src/index.ts"],
+      "@los/workflow": ["./libs/workflow/src/index.ts"],
+      "@los/workflow-defs": ["./libs/workflow/src/workflows/index.ts"],
+      "@los/loans": ["./libs/loans/src/index.ts"],
+      "@los/payments": ["./libs/payments/src/index.ts"]
     }
   },
-  "exclude": [
-    "node_modules",
-    "tmp",
-    "dist",
-    "**/dist",
-    "**/.next"
-  ]
+  "exclude": ["node_modules", "tmp", "dist", "**/dist", "**/.next"]
 }

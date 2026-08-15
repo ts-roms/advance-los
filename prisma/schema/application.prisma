@@ -114,6 +114,7 @@ model LoanApplication {
   approvalRequests ApprovalRequest[]
   conditions       ApprovalCondition[]
   consents         Consent[]
+  contract         Contract?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
