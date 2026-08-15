@@ -1,0 +1,16 @@
+# Normalise line endings so a Windows checkout and a Linux CI runner produce
+# identical diffs and identical file hashes — the latter matters because
+# document integrity checks and policy snapshot hashes are content-addressed.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+
+pnpm-lock.yaml linguist-generated=true -diff
+libs/database/src/generated/** linguist-generated=true -diff
