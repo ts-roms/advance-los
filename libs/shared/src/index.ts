@@ -1,1 +1,10 @@
-export * from './lib/shared';
+// Money and currency
+export * from './lib/money/currency';
+export * from './lib/money/money';
+
+// Domain enumerations and their presentation metadata
+export * from './lib/domain/enums';
+
+// API contracts
+export * from './lib/api/errors';
+export * from './lib/api/pagination';

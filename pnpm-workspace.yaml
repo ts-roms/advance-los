@@ -31,6 +31,19 @@ overrides:
   # ESLint. Pin the whole tree forward.
   eslint-plugin-react-hooks: 7.1.1
 
+  # Exactly one copy of the framework and the renderer, workspace-wide.
+  #
+  # The Nx application generator writes its own `next` range into each app's
+  # package.json. When that range drifts from the root's, pnpm installs both, the
+  # app compiles against one copy while shared chunks come from the other, and
+  # React's context ends up null — surfacing as an opaque
+  # "Cannot read properties of null (reading 'useContext')" while prerendering,
+  # with nothing in the message to suggest a version skew. Overriding removes the
+  # possibility rather than relying on three package.json files staying in step.
+  next: 16.3.1
+  react: 19.2.8
+  react-dom: 19.2.8
+
 # Post-install build scripts are opt-in. Only tooling we deliberately rely on is
 # permitted to execute code during install; anything else stays inert.
 allowBuilds:

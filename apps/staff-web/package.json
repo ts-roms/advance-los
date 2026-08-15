@@ -9,10 +9,19 @@
       "tier:4",
       "platform:web",
       "scope:staff-portal"
-    ]
+    ],
+    "targets": {
+      "build": {
+        "options": {
+          "env": {
+            "NODE_ENV": "production"
+          }
+        }
+      }
+    }
   },
   "dependencies": {
-    "next": "~16.1.6",
+    "next": "~16.3.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   }
