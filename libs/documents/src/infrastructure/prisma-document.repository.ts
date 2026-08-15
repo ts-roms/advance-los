@@ -18,19 +18,6 @@ export class PrismaDocumentRepository implements DocumentRepository {
     return application !== null;
   }
 
-  async findCurrent(applicationId: string, documentType: string): Promise<DocumentRecord | null> {
-    const document = await this.prisma.document.findFirst({
-      where: {
-        applicationId,
-        type: documentType as never,
-        deletedAt: null,
-        status: { notIn: ['REPLACED'] },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-    return document ? this.toRecord(document) : null;
-  }
-
   async recordVersion(input: RecordVersionInput): Promise<DocumentRecord> {
     const document = await this.prisma.transaction(async (tx) => {
       const record = input.existingDocumentId

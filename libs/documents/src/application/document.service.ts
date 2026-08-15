@@ -29,6 +29,14 @@ export interface UploadDocumentInput {
   uploadedByCustomerId?: string | null;
   /** Date printed on the document, used later for the staleness check. */
   documentDate?: Date | null;
+  /**
+   * When set, this upload replaces the named document (new version, old file
+   * retained). When absent, a new document is created even if one of the same
+   * type exists — a requirement like "three months of payslips" needs three
+   * distinct documents of one type, and superseding by type made that
+   * unsatisfiable.
+   */
+  replacesDocumentId?: string | null;
 }
 
 export interface UploadedDocumentView {
@@ -66,9 +74,9 @@ export class DocumentService {
    * 3. **Record atomically**, via the repository, which writes the document and
    *    its version row in one transaction.
    *
-   * A previous document of the same type is superseded rather than overwritten:
-   * the old version keeps its own object and row, because "which file did the
-   * analyst actually see?" must stay answerable.
+   * By default every upload is a new document; passing `replacesDocumentId`
+   * versions an existing one instead. Replacement keeps the old file and row,
+   * because "which file did the analyst actually see?" must stay answerable.
    */
   async upload(input: UploadDocumentInput): Promise<UploadedDocumentView> {
     if (!(await this.documents.applicationExists(input.applicationId))) {
@@ -96,9 +104,24 @@ export class DocumentService {
     const contentType: AllowedContentType = validation.contentType;
     const fileName = sanitiseFileName(input.fileName);
 
-    const existing = await this.documents.findCurrent(input.applicationId, input.documentType);
-    const documentId = existing?.id ?? crypto.randomUUID();
-    const version = (existing?.currentVersionNumber ?? 0) + 1;
+    let existingDocumentId: string | null = null;
+    let documentId: string = crypto.randomUUID();
+    let version = 1;
+
+    if (input.replacesDocumentId) {
+      const existing = await this.documents.findById(input.replacesDocumentId);
+      // The replacement must be real, on this application, and of the same
+      // type — otherwise a caller could quietly rewrite an unrelated document.
+      if (!existing || existing.documentType !== input.documentType) {
+        throw new NotFoundException({
+          code: ApiErrorCode.DOCUMENT_NOT_FOUND,
+          message: 'The document being replaced was not found.',
+        });
+      }
+      existingDocumentId = existing.id;
+      documentId = existing.id;
+      version = existing.currentVersionNumber + 1;
+    }
 
     const stored = await this.storage.put({
       bucket: this.bucket,
@@ -121,7 +144,7 @@ export class DocumentService {
 
     const record = await this.documents.recordVersion({
       applicationId: input.applicationId,
-      existingDocumentId: existing?.id ?? null,
+      existingDocumentId,
       documentId,
       documentType: input.documentType,
       version,

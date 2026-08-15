@@ -96,6 +96,25 @@ export interface ApplicationRepository {
 
   /** Assembles everything the readiness assessment needs, in one round trip. */
   loadSubmissionSnapshot(applicationId: string): Promise<ApplicationSubmissionSnapshot | null>;
+
+  /**
+   * Appends consent rows. Append is the only verb — the table is append-only at
+   * the database layer (ADR-0005), and withdrawal is a new row with
+   * isGranted=false, never an edit.
+   */
+  recordConsents(input: {
+    applicationId: string;
+    customerId: string;
+    entries: {
+      type: string;
+      documentVersion: string;
+      documentHash: string;
+      isGranted: boolean;
+      ipAddress: string | null;
+      userAgent: string | null;
+      channel: string;
+    }[];
+  }): Promise<void>;
 }
 
 export const APPLICATION_REPOSITORY = Symbol('ApplicationRepository');

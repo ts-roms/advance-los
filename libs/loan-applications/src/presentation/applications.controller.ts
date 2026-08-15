@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Req } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  ArrayNotEmpty,
   IsArray,
   IsInt,
   IsOptional,
@@ -30,6 +31,13 @@ export class CreateApplicationDto {
 
   @IsOptional() @IsString() @MaxLength(500) purpose?: string;
   @IsOptional() @IsString() @MaxLength(64) branchId?: string;
+}
+
+export class GrantConsentsDto {
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsString({ each: true })
+  consents!: string[];
 }
 
 export class UpdateApplicationDto {
@@ -75,6 +83,22 @@ export class ApplicationsController {
     return this.present(view);
   }
 
+  // Declared before @Get(':id'): Nest matches routes in declaration order, so
+  // placing this after the parameterised route makes 'consent-documents' parse
+  // as an application id and the endpoint unreachable — a bug that surfaced as
+  // a 404-shaped 500 the first time the flow was driven end to end.
+  @Get('consent-documents')
+  @RequirePermissions(PERMISSIONS.APPLICATION_READ)
+  @ApiOperation({
+    summary: 'The consent documents in force.',
+    description:
+      'Returns the exact versioned text a consent must be captured against. The UI presents ' +
+      'this text; the consent row stores its version and hash.',
+  })
+  consentDocuments() {
+    return { items: this.applications.consentDocuments() };
+  }
+
   @Get(':id')
   @RequirePermissions(PERMISSIONS.APPLICATION_READ)
   @ApiOperation({ summary: 'Get an application with its wizard state and readiness.' })
@@ -90,6 +114,28 @@ export class ApplicationsController {
   })
   async update(@Param('id') id: string, @Body() body: UpdateApplicationDto) {
     return this.present(await this.applications.saveDraft(id, body));
+  }
+
+  @Post(':id/consents')
+  @RequirePermissions(PERMISSIONS.APPLICATION_UPDATE)
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Record customer consent.',
+    description:
+      'Appends consent rows carrying the version and hash of the text presented. The consent ' +
+      'table is append-only at the database layer; withdrawal is a new row, never an edit.',
+  })
+  async grantConsents(
+    @Param('id') id: string,
+    @Body() body: GrantConsentsDto,
+    @Req() request: AuthenticatedRequest & { ip?: string; headers?: Record<string, unknown> },
+  ) {
+    return this.applications.grantConsents(id, {
+      consentTypes: body.consents,
+      ipAddress: request.ip ?? null,
+      userAgent: (request.headers?.['user-agent'] as string | undefined) ?? null,
+      channel: 'STAFF_PORTAL',
+    });
   }
 
   @Post(':id/submit')

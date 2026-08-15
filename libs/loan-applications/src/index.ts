@@ -9,3 +9,4 @@ export * from './application/application.service';
 
 // Presentation — HTTP
 export * from './presentation/loan-applications.module';
+export * from './domain/consent-documents';

@@ -9,6 +9,7 @@ import { ApiErrorCode, ApplicationStatus, Money } from '@los/shared';
 import { ProductCatalogueService } from '@los/loan-products';
 import { validateQuoteRequest } from '@los/loan-products';
 import { APPLICATION_REPOSITORY, type ApplicationRecord, type ApplicationRepository } from '../domain/ports';
+import { findConsentDocument, listConsentDocuments } from '../domain/consent-documents';
 import { assertTransition, isCustomerEditable, InvalidStatusTransitionError } from '../domain/status';
 import { assessSubmissionReadiness, type SubmissionReadiness } from '../domain/submission';
 import { annotateProgress, deriveWizardSteps, type WizardStep } from '../domain/wizard';
@@ -154,6 +155,80 @@ export class ApplicationService {
 
     const updated = await this.applications.saveDraft(applicationId, input);
     return this.view(updated);
+  }
+
+  /** The consent documents in force, for the UI to present before capture. */
+  consentDocuments() {
+    return listConsentDocuments();
+  }
+
+  /**
+   * Records the customer's consent against an application.
+   *
+   * Each row carries the version and hash of the exact text presented, so "the
+   * customer agreed" remains provable after the policy text changes. Capture is
+   * refused once the application has left DRAFT — consent gathered after
+   * submission would postdate the processing it is supposed to authorise.
+   */
+  async grantConsents(
+    applicationId: string,
+    input: {
+      consentTypes: string[];
+      ipAddress?: string | null;
+      userAgent?: string | null;
+      channel?: string;
+    },
+  ): Promise<{ granted: string[] }> {
+    const application = await this.applications.findById(applicationId);
+    if (!application) {
+      throw new NotFoundException({
+        code: ApiErrorCode.APPLICATION_NOT_FOUND,
+        message: 'Application not found.',
+      });
+    }
+
+    if (!isCustomerEditable(application.status)) {
+      throw new ConflictException({
+        code: ApiErrorCode.APPLICATION_NOT_EDITABLE,
+        message: 'Consent can only be captured while the application is a draft.',
+      });
+    }
+
+    if (!application.primaryCustomerId) {
+      throw new ConflictException({
+        code: ApiErrorCode.APPLICATION_VALIDATION_ERROR,
+        message: 'This application has no primary borrower to consent.',
+      });
+    }
+
+    const entries = input.consentTypes.map((type) => {
+      const document = findConsentDocument(type);
+      if (!document) {
+        // An unknown type is a client defect, and recording it would create a
+        // consent row that proves agreement to nothing.
+        throw new UnprocessableEntityException({
+          code: ApiErrorCode.APPLICATION_VALIDATION_ERROR,
+          message: `Unknown consent type: ${type}.`,
+        });
+      }
+      return {
+        type: document.type,
+        documentVersion: document.version,
+        documentHash: document.hash,
+        isGranted: true,
+        ipAddress: input.ipAddress ?? null,
+        userAgent: input.userAgent ?? null,
+        channel: input.channel ?? 'STAFF_PORTAL',
+      };
+    });
+
+    await this.applications.recordConsents({
+      applicationId,
+      customerId: application.primaryCustomerId,
+      entries,
+    });
+
+    return { granted: entries.map((entry) => entry.type) };
   }
 
   /**

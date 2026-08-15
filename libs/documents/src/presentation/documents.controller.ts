@@ -63,6 +63,7 @@ export class DocumentsController {
   async upload(
     @Param('applicationId') applicationId: string,
     @Query('documentType') documentType: string,
+    @Query('replacesDocumentId') replacesDocumentId: string | undefined,
     @UploadedFile() file: UploadedFilePart | undefined,
     @CurrentUser() staff: AuthSubject,
   ) {
@@ -87,6 +88,7 @@ export class DocumentsController {
       declaredContentType: file.mimetype,
       bytes: file.buffer,
       uploadedByStaffId: staff.staffId,
+      replacesDocumentId: replacesDocumentId ?? null,
     });
   }
 

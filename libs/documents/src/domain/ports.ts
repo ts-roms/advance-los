@@ -41,9 +41,6 @@ export interface RecordVersionInput {
 export interface DocumentRepository {
   applicationExists(applicationId: string): Promise<boolean>;
 
-  /** The current, non-superseded document of a type, if one exists. */
-  findCurrent(applicationId: string, documentType: string): Promise<DocumentRecord | null>;
-
   /**
    * Writes the document and its version row atomically. A version-less
    * document is not a state any reader should have to handle.

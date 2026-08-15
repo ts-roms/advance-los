@@ -254,6 +254,34 @@ export class PrismaApplicationRepository implements ApplicationRepository {
     };
   }
 
+  async recordConsents(input: {
+    applicationId: string;
+    customerId: string;
+    entries: {
+      type: string;
+      documentVersion: string;
+      documentHash: string;
+      isGranted: boolean;
+      ipAddress: string | null;
+      userAgent: string | null;
+      channel: string;
+    }[];
+  }): Promise<void> {
+    await this.prisma.consent.createMany({
+      data: input.entries.map((entry) => ({
+        customerId: input.customerId,
+        loanApplicationId: input.applicationId,
+        type: entry.type as never,
+        documentVersion: entry.documentVersion,
+        documentHash: entry.documentHash,
+        isGranted: entry.isGranted,
+        ipAddress: entry.ipAddress,
+        userAgent: entry.userAgent,
+        channel: entry.channel,
+      })),
+    });
+  }
+
   private toRecord(application: unknown): ApplicationRecord {
     const row = application as {
       id: string;
