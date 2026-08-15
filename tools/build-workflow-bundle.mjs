@@ -19,7 +19,11 @@ import { bundleWorkflowCode } from '@temporalio/worker';
  * Run with: node tools/build-workflow-bundle.mjs
  */
 const entry = resolve('libs/workflow/src/workflows/index.ts');
-const output = resolve('dist/apps/worker/workflow-bundle.js');
+// Deliberately NOT inside dist/apps/worker: the worker's webpack build runs
+// with `clean: true` and wipes that directory, so `nx serve worker` deleted this
+// bundle on every rebuild and the worker died with ENOENT for a file that had
+// just been written.
+const output = resolve('dist/workflows/workflow-bundle.js');
 
 console.log(`Bundling workflows from ${entry}`);
 

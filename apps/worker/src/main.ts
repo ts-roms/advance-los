@@ -39,6 +39,12 @@ async function bootstrap(): Promise<void> {
   const namespace = process.env['TEMPORAL_NAMESPACE'] ?? 'default';
   const taskQueue = process.env['TEMPORAL_TASK_QUEUE'] ?? 'los-origination';
 
+  // Outside the worker's own output directory, which webpack cleans on every
+  // rebuild. Overridable so a container image can place it anywhere.
+  const workflowBundlePath =
+    process.env['WORKFLOW_BUNDLE_PATH'] ??
+    join(__dirname, '..', '..', 'workflows', 'workflow-bundle.js');
+
   const connection = await NativeConnection.connect({ address });
 
   const worker = await Worker.create({
@@ -53,7 +59,7 @@ async function bootstrap(): Promise<void> {
     // Workflows run in an isolated sandbox with no access to the file system,
     // the network, or this process's globals — which is what makes their
     // determinism enforceable rather than merely requested.
-    workflowBundle: { codePath: join(__dirname, 'workflow-bundle.js') },
+    workflowBundle: { codePath: workflowBundlePath },
     activities: createOriginationActivities({ prisma, assessments }),
   });
 

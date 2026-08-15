@@ -17,6 +17,20 @@
             "NODE_ENV": "production"
           }
         }
+      },
+      "dev": {
+        "options": {
+          "env": {
+            "PORT": "3001"
+          }
+        }
+      },
+      "start": {
+        "options": {
+          "env": {
+            "PORT": "3001"
+          }
+        }
       }
     }
   },
