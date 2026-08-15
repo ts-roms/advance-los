@@ -75,6 +75,7 @@ export const environmentSchema = z
     S3_ACCESS_KEY_ID: nonEmpty,
     S3_SECRET_ACCESS_KEY: nonEmpty,
     S3_FORCE_PATH_STYLE: booleanFromString.default(true),
+    S3_SERVER_SIDE_ENCRYPTION: booleanFromString.default(false),
     S3_BUCKET_DOCUMENTS: nonEmpty,
     S3_PRESIGNED_URL_TTL_SECONDS: positiveInt.default(300),
     UPLOAD_MAX_BYTES: positiveInt.default(26_214_400),

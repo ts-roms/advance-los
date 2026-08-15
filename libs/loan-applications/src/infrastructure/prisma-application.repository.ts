@@ -201,7 +201,8 @@ export class PrismaApplicationRepository implements ApplicationRepository {
           employments: { employmentType: string; isCurrent: boolean }[];
         };
       }[];
-      documents: { documentType: string; status: string; documentDate: Date | null }[];
+      // The Prisma field is `type`; `documentType` exists only on the *requirement*.
+      documents: { type: string; status: string; documentDate: Date | null }[];
       collateral: unknown[];
       consents: { type: string; isGranted: boolean; grantedAt: Date }[];
       productVersion: { documentRequirements: Record<string, unknown>[] };
@@ -236,7 +237,7 @@ export class PrismaApplicationRepository implements ApplicationRepository {
         minCount: Number(requirement['minCount'] ?? 1),
       })),
       uploadedDocuments: row.documents.map((document) => ({
-        documentType: document.documentType,
+        documentType: document.type,
         status: document.status,
         documentDate: document.documentDate,
       })),

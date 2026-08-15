@@ -8,6 +8,8 @@ import { AuthModule, PermissionsGuard, SessionGuard } from '@los/auth';
 import { LoanProductsModule } from '@los/loan-products';
 import { LoanApplicationsModule } from '@los/loan-applications';
 import { CustomerModule } from '@los/customer';
+import { StorageModule } from '@los/storage';
+import { DocumentsModule } from '@los/documents';
 import { validateEnvironment } from '../config/environment';
 import { CorrelationIdMiddleware } from '../common/correlation-id.middleware';
 import { HealthController } from './health.controller';
@@ -30,7 +32,9 @@ import { HealthController } from './health.controller';
     TerminusModule,
     DatabaseModule,
     AuthModule,
+    StorageModule,
     CustomerModule,
+    DocumentsModule,
     LoanProductsModule,
     LoanApplicationsModule,
   ],
