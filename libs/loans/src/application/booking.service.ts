@@ -10,6 +10,7 @@ import { ApiErrorCode, ApplicationStatus, Money, RoundingMode } from '@los/share
 import { ProductCatalogueService, buildSchedule } from '@los/loan-products';
 import { assertTransition } from '@los/loan-applications';
 import { PAYMENT_PROVIDER, PayoutStatus, type PaymentProvider } from '@los/payments';
+import { PERMISSIONS, hasPermission, type AuthSubject } from '@los/permissions';
 // The booking write spans contract, loan account, schedule, ledger and
 // application status in one transaction — the same documented debt as the credit
 // services, and for the same reason.
@@ -501,6 +502,74 @@ export class BookingService {
 
       return this.presentDisbursement(updated, { replayed: payout.wasDuplicate });
     });
+  }
+
+  /**
+   * The servicing list.
+   *
+   * Branch-scoped like the application queue, and for the same reason: the
+   * filter belongs in the query so the total agrees with the page. A subject
+   * with neither the all-branches permission nor a branch sees nothing.
+   */
+  async listAccounts(
+    subject: AuthSubject,
+    filter: { status?: string; q?: string; page: number; pageSize: number },
+  ) {
+    const seesAllBranches = hasPermission(subject, PERMISSIONS.APPLICATION_READ_ALL_BRANCHES);
+
+    if (!seesAllBranches && subject.branchId == null) {
+      return { items: [], page: filter.page, pageSize: filter.pageSize, total: 0, totalPages: 1 };
+    }
+
+    const where: Record<string, unknown> = {};
+    if (!seesAllBranches) where['branchId'] = subject.branchId;
+    if (filter.status) where['status'] = filter.status;
+
+    if (filter.q) {
+      const term = filter.q.trim();
+      where['OR'] = [
+        { loanNumber: { contains: term, mode: 'insensitive' } },
+        {
+          customer: {
+            OR: [
+              { firstName: { contains: term, mode: 'insensitive' } },
+              { lastName: { contains: term, mode: 'insensitive' } },
+              { customerNumber: { contains: term, mode: 'insensitive' } },
+            ],
+          },
+        },
+      ];
+    }
+
+    const [total, rows] = await this.prisma.transaction(async (tx) => [
+      await tx.loanAccount.count({ where }),
+      await tx.loanAccount.findMany({
+        where,
+        include: { customer: true },
+        orderBy: { createdAt: 'desc' },
+        skip: (filter.page - 1) * filter.pageSize,
+        take: filter.pageSize,
+      }),
+    ]);
+
+    return {
+      items: rows.map((row) => ({
+        id: row.id,
+        loanNumber: row.loanNumber,
+        status: row.status,
+        borrowerName: `${row.customer.firstName} ${row.customer.lastName}`,
+        principal: String(row.principal),
+        principalBalance: String(row.principalBalance),
+        instalment: String(row.instalment),
+        currency: row.currency,
+        daysPastDue: row.daysPastDue,
+        maturityDate: row.maturityDate?.toISOString().slice(0, 10) ?? null,
+      })),
+      page: filter.page,
+      pageSize: filter.pageSize,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / filter.pageSize)),
+    };
   }
 
   async getAccount(loanAccountId: string) {

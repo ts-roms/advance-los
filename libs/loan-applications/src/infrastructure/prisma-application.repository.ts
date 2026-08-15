@@ -3,10 +3,13 @@ import { PrismaService } from '@los/database';
 import type { ApplicationStatus } from '@los/shared';
 import { formatApplicationNumber } from '../domain/submission';
 import type {
+  ApplicationQueueFilter,
+  ApplicationQueueRow,
   ApplicationRecord,
   ApplicationRepository,
   ApplicationSubmissionSnapshot,
   CreateApplicationInput,
+  Paginated,
 } from '../domain/ports';
 
 @Injectable()
@@ -87,6 +90,108 @@ export class PrismaApplicationRepository implements ApplicationRepository {
       include: { parties: true },
     });
     return application ? this.toRecord(application) : null;
+  }
+
+  /**
+   * The staff work queue.
+   *
+   * Branch scope is part of the `where`, so the count and the page agree. The
+   * count is issued in the same transaction as the page for the same reason:
+   * counting separately can report a total that no page will ever contain.
+   */
+  async queue(filter: ApplicationQueueFilter): Promise<Paginated<ApplicationQueueRow>> {
+    const where: Record<string, unknown> = {};
+
+    if (filter.statuses?.length) {
+      where['status'] = { in: filter.statuses };
+    }
+
+    if (filter.branchScope !== null) {
+      where['branchId'] = filter.branchScope;
+    }
+
+    if (filter.productCode) {
+      where['productVersion'] = { product: { code: filter.productCode } };
+    }
+
+    if (filter.assignment === 'UNASSIGNED') {
+      where['assignedToStaffId'] = null;
+    } else if (filter.assignment) {
+      where['assignedToStaffId'] = filter.assignment;
+    }
+
+    if (filter.search) {
+      const term = filter.search.trim();
+      where['OR'] = [
+        { applicationNumber: { contains: term, mode: 'insensitive' } },
+        {
+          parties: {
+            some: {
+              role: 'PRIMARY_BORROWER',
+              customer: {
+                OR: [
+                  { firstName: { contains: term, mode: 'insensitive' } },
+                  { lastName: { contains: term, mode: 'insensitive' } },
+                  { customerNumber: { contains: term, mode: 'insensitive' } },
+                ],
+              },
+            },
+          },
+        },
+      ];
+    }
+
+    // Ordered by when it entered the queue, not by when it was created: an
+    // application submitted today should be worked before a draft that has sat
+    // untouched for a month. Nulls (drafts) fall back to creation order.
+    const direction = filter.sort === 'OLDEST' ? 'asc' : 'desc';
+
+    const [total, rows] = await this.prisma.transaction(async (tx) => [
+      await tx.loanApplication.count({ where }),
+      await tx.loanApplication.findMany({
+        where,
+        include: {
+          productVersion: { include: { product: true } },
+          assignedToStaff: true,
+          parties: {
+            where: { role: 'PRIMARY_BORROWER' },
+            include: { customer: true },
+            take: 1,
+          },
+        },
+        orderBy: [{ submittedAt: { sort: direction, nulls: 'last' } }, { createdAt: direction }],
+        skip: (filter.page - 1) * filter.pageSize,
+        take: filter.pageSize,
+      }),
+    ]);
+
+    return {
+      items: rows.map((row) => {
+        const customer = row.parties[0]?.customer;
+        return {
+          id: row.id,
+          applicationNumber: row.applicationNumber,
+          status: row.status as ApplicationStatus,
+          productCode: row.productVersion.product.code,
+          productName: row.productVersion.product.name,
+          applicantName: customer ? `${customer.firstName} ${customer.lastName}` : null,
+          requestedAmount: String(row.requestedAmount),
+          requestedTermMonths: row.requestedTermMonths,
+          currency: row.currency,
+          branchId: row.branchId,
+          assignedToStaffId: row.assignedToStaffId,
+          assignedToName: row.assignedToStaff
+            ? `${row.assignedToStaff.firstName} ${row.assignedToStaff.lastName}`
+            : null,
+          createdAt: row.createdAt,
+          submittedAt: row.submittedAt,
+        };
+      }),
+      page: filter.page,
+      pageSize: filter.pageSize,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / filter.pageSize)),
+    };
   }
 
   async listForCustomer(customerId: string): Promise<ApplicationRecord[]> {

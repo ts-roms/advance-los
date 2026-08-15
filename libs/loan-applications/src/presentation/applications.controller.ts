@@ -1,8 +1,21 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
+import { Type } from 'class-transformer';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   ArrayNotEmpty,
   IsArray,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -14,6 +27,7 @@ import {
 import { CurrentUser, RequirePermissions, type AuthenticatedRequest } from '@los/auth';
 import { PERMISSIONS } from '@los/permissions';
 import type { AuthSubject } from '@los/permissions';
+import type { ApplicationStatus } from '@los/shared';
 import { ApplicationService } from '../application/application.service';
 import { PROCESS_COORDINATOR, type ProcessCoordinator } from '@los/shared';
 import { Inject } from '@nestjs/common';
@@ -33,6 +47,23 @@ export class CreateApplicationDto {
 
   @IsOptional() @IsString() @MaxLength(500) purpose?: string;
   @IsOptional() @IsString() @MaxLength(64) branchId?: string;
+}
+
+export class QueueQueryDto {
+  /** A comma-separated list; the queue is normally several statuses at once. */
+  @IsOptional() @IsString() @MaxLength(400) status?: string;
+
+  @IsOptional() @IsString() @MaxLength(32) productCode?: string;
+
+  /** A staff id, `me`, or `UNASSIGNED`. */
+  @IsOptional() @IsString() @MaxLength(64) assignment?: string;
+
+  @IsOptional() @IsString() @MaxLength(100) q?: string;
+
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) pageSize?: number;
+
+  @IsOptional() @IsIn(['oldest', 'newest']) sort?: string;
 }
 
 export class GrantConsentsDto {
@@ -102,6 +133,40 @@ export class ApplicationsController {
   })
   consentDocuments() {
     return { items: this.applications.consentDocuments() };
+  }
+
+  // Also declared before @Get(':id'), for the reason above.
+  @Get()
+  @RequirePermissions(PERMISSIONS.APPLICATION_READ)
+  @ApiOperation({
+    summary: 'The staff work queue.',
+    description:
+      'Filtered and paginated. Branch scope is applied inside the query, so the total matches ' +
+      'what the caller can actually see rather than what exists.',
+  })
+  async queue(@Query() query: QueueQueryDto, @CurrentUser() staff: AuthSubject) {
+    const page = await this.applications.queue(staff, {
+      statuses: query.status
+        ? (query.status.split(',').map((value) => value.trim()) as ApplicationStatus[])
+        : undefined,
+      productCode: query.productCode,
+      // `me` saves the client from knowing its own staff id, and keeps the
+      // "my work" filter correct if the session is switched.
+      assignment: query.assignment === 'me' ? staff.staffId : query.assignment,
+      search: query.q,
+      page: query.page ?? 1,
+      pageSize: Math.min(query.pageSize ?? 25, 100),
+      sort: query.sort === 'newest' ? 'NEWEST' : 'OLDEST',
+    });
+
+    return {
+      ...page,
+      items: page.items.map((row) => ({
+        ...row,
+        createdAt: row.createdAt.toISOString(),
+        submittedAt: row.submittedAt?.toISOString() ?? null,
+      })),
+    };
   }
 
   @Get(':id')

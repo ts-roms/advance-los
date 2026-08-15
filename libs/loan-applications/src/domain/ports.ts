@@ -51,8 +51,69 @@ export interface CreateApplicationInput {
   createdByStaffId: string | null;
 }
 
+/**
+ * A row in the staff work queue.
+ *
+ * Deliberately not `ApplicationRecord`: a queue needs the applicant's name and
+ * the product's, which the record does not carry, and it does not need the
+ * wizard state, which is the bulk of the record. Returning the full record for
+ * every row would mean loading draft blobs to render a table.
+ */
+export interface ApplicationQueueRow {
+  id: string;
+  applicationNumber: string;
+  status: ApplicationStatus;
+  productCode: string;
+  productName: string;
+  applicantName: string | null;
+  requestedAmount: string;
+  requestedTermMonths: number;
+  currency: string;
+  branchId: string | null;
+  assignedToStaffId: string | null;
+  assignedToName: string | null;
+  createdAt: Date;
+  submittedAt: Date | null;
+}
+
+export interface ApplicationQueueFilter {
+  statuses?: ApplicationStatus[];
+  productCode?: string;
+  /** A staff id, or 'UNASSIGNED' for the pool nobody has picked up. */
+  assignment?: string | 'UNASSIGNED';
+  /** Matches an application number or the applicant's name. */
+  search?: string;
+
+  /**
+   * The branch the caller may see, or null for every branch.
+   *
+   * Applied as a *filter*, never as a post-query check. Filtering a page after
+   * it is fetched returns short pages and a total that does not match what the
+   * caller can see — the paging is then wrong in a way that looks like missing
+   * data.
+   */
+  branchScope: string | null;
+
+  page: number;
+  pageSize: number;
+  /** A work queue is worked oldest-first; newest is for looking something up. */
+  sort: 'OLDEST' | 'NEWEST';
+}
+
+export interface Paginated<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
 export interface ApplicationRepository {
   create(input: CreateApplicationInput): Promise<ApplicationRecord>;
+
+  /** The staff work queue, filtered and paginated. */
+  queue(filter: ApplicationQueueFilter): Promise<Paginated<ApplicationQueueRow>>;
+
   findById(applicationId: string): Promise<ApplicationRecord | null>;
   findByNumber(applicationNumber: string): Promise<ApplicationRecord | null>;
 

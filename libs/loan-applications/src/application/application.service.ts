@@ -8,7 +8,15 @@ import {
 import { ApiErrorCode, ApplicationStatus, Money } from '@los/shared';
 import { ProductCatalogueService } from '@los/loan-products';
 import { validateQuoteRequest } from '@los/loan-products';
-import { APPLICATION_REPOSITORY, type ApplicationRecord, type ApplicationRepository } from '../domain/ports';
+import { PERMISSIONS, hasPermission, type AuthSubject } from '@los/permissions';
+import {
+  APPLICATION_REPOSITORY,
+  type ApplicationQueueFilter,
+  type ApplicationQueueRow,
+  type ApplicationRecord,
+  type ApplicationRepository,
+  type Paginated,
+} from '../domain/ports';
 import { findConsentDocument, listConsentDocuments } from '../domain/consent-documents';
 import { assertTransition, isCustomerEditable, InvalidStatusTransitionError } from '../domain/status';
 import { assessSubmissionReadiness, type SubmissionReadiness } from '../domain/submission';
@@ -101,6 +109,38 @@ export class ApplicationService {
 
   async listForCustomer(customerId: string): Promise<ApplicationRecord[]> {
     return this.applications.listForCustomer(customerId);
+  }
+
+  /**
+   * The staff work queue.
+   *
+   * The caller's branch scope is resolved here rather than in the controller,
+   * so every route reaching the queue gets the same answer. A subject without
+   * the all-branches permission and without a branch of their own sees nothing:
+   * "no branch" is not "every branch" (ADR-0005's sibling rule in
+   * `isWithinBranchScope`), and defaulting it to unrestricted would hand an
+   * unscoped service account the whole loan book.
+   */
+  async queue(
+    subject: AuthSubject,
+    filter: Omit<ApplicationQueueFilter, 'branchScope'>,
+  ): Promise<Paginated<ApplicationQueueRow>> {
+    const seesAllBranches = hasPermission(subject, PERMISSIONS.APPLICATION_READ_ALL_BRANCHES);
+
+    if (!seesAllBranches && subject.branchId == null) {
+      return {
+        items: [],
+        page: filter.page,
+        pageSize: filter.pageSize,
+        total: 0,
+        totalPages: 1,
+      };
+    }
+
+    return this.applications.queue({
+      ...filter,
+      branchScope: seesAllBranches ? null : subject.branchId,
+    });
   }
 
   /**

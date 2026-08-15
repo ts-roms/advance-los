@@ -9,16 +9,21 @@ import {
   Inject,
   Param,
   Post,
+  Query,
   Req,
 } from '@nestjs/common';
+import { Type } from 'class-transformer';
 import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   IsIn,
+  IsInt,
   IsISO8601,
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
 } from 'class-validator';
 import { CurrentUser, RequirePermissions, type AuthenticatedRequest } from '@los/auth';
@@ -43,6 +48,16 @@ export class DisburseDto {
   beneficiaryAccountNumber!: string;
 
   @IsOptional() @IsString() @MaxLength(100) beneficiaryBank?: string;
+}
+
+export class LoanQueryDto {
+  @IsOptional()
+  @IsIn(['PENDING_DISBURSEMENT', 'ACTIVE', 'OVERDUE', 'CLOSED', 'WRITTEN_OFF', 'RESTRUCTURED'])
+  status?: string;
+
+  @IsOptional() @IsString() @MaxLength(100) q?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) pageSize?: number;
 }
 
 export class PostPaymentDto {
@@ -170,6 +185,18 @@ export class LoansController {
       beneficiaryBank: body.beneficiaryBank ?? null,
       staffId: staff.staffId,
       correlationId: request.correlationId ?? null,
+    });
+  }
+
+  @Get('loans')
+  @RequirePermissions(PERMISSIONS.LOAN_READ)
+  @ApiOperation({ summary: 'The servicing list, branch-scoped and paginated.' })
+  async listAccounts(@Query() query: LoanQueryDto, @CurrentUser() staff: AuthSubject) {
+    return this.booking.listAccounts(staff, {
+      status: query.status,
+      q: query.q,
+      page: query.page ?? 1,
+      pageSize: Math.min(query.pageSize ?? 25, 100),
     });
   }
 
