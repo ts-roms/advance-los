@@ -1,0 +1,211 @@
+# Local development infrastructure.
+#
+# The default `up` starts only what Phase 1 actually needs: PostgreSQL, Redis,
+# object storage and a mail catcher. Heavier components are behind Compose
+# profiles so a developer working on origination is not forced to run Kafka,
+# Temporal and OpenSearch on their laptop.
+#
+#   pnpm infra:up                                   # core only
+#   docker compose ... --profile workflow up -d     # + Temporal
+#   docker compose ... --profile events up -d       # + Kafka
+#   docker compose ... --profile search up -d       # + OpenSearch
+name: advance-los
+
+services:
+  # ---------------------------------------------------------------------------
+  # System of record
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:17-alpine
+    container_name: los-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: los
+      POSTGRES_PASSWORD: los_dev_password
+      POSTGRES_DB: los
+      # Deterministic collation matters: it keeps ORDER BY on customer names and
+      # loan numbers identical between a developer laptop and production.
+      POSTGRES_INITDB_ARGS: '--locale-provider=icu --icu-locale=en-US --encoding=UTF8'
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    command:
+      - postgres
+      - '-c'
+      - 'max_connections=200'
+      # pg_stat_statements lets us catch N+1 and missing-index regressions in dev.
+      - '-c'
+      - 'shared_preload_libraries=pg_stat_statements'
+      - '-c'
+      - 'pg_stat_statements.track=all'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U los -d los']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # ---------------------------------------------------------------------------
+  # Cache, rate limiting, OTP state, distributed locks. Never the system of record.
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: los-redis
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    command:
+      - redis-server
+      - '--appendonly'
+      - 'yes'
+      - '--maxmemory'
+      - '512mb'
+      # Anything Redis holds is reconstructable, so evicting the least recently
+      # used key under pressure is correct behaviour rather than data loss.
+      - '--maxmemory-policy'
+      - 'allkeys-lru'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # ---------------------------------------------------------------------------
+  # S3-compatible object storage for loan documents.
+  # PostgreSQL stores metadata and object references only.
+  # ---------------------------------------------------------------------------
+  minio:
+    image: minio/minio:latest
+    container_name: los-minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: los_minio_admin
+      MINIO_ROOT_PASSWORD: los_minio_dev_password
+    ports:
+      - '9000:9000'
+      - '9001:9001'
+    volumes:
+      - minio-data:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ['CMD', 'mc', 'ready', 'local']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: los-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set los http://minio:9000 los_minio_admin los_minio_dev_password;
+      mc mb --ignore-existing los/los-documents;
+      mc mb --ignore-existing los/los-contracts;
+      mc mb --ignore-existing los/los-reports;
+      mc version enable los/los-documents;
+      mc version enable los/los-contracts;
+      echo 'Buckets ready (versioning enabled on document buckets).';
+      "
+
+  # ---------------------------------------------------------------------------
+  # Mail catcher — notification adapters point here in development so no real
+  # message ever leaves the machine.
+  # ---------------------------------------------------------------------------
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: los-mailpit
+    restart: unless-stopped
+    ports:
+      - '1025:1025'
+      - '8025:8025'
+    environment:
+      MP_MAX_MESSAGES: 5000
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+
+  # ---------------------------------------------------------------------------
+  # Durable workflow engine — profile: workflow
+  # ---------------------------------------------------------------------------
+  temporal:
+    image: temporalio/auto-setup:latest
+    container_name: los-temporal
+    profiles: ['workflow', 'full']
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: los
+      POSTGRES_PWD: los_dev_password
+      POSTGRES_SEEDS: postgres
+      DBNAME: temporal
+      VISIBILITY_DBNAME: temporal_visibility
+    ports:
+      - '7233:7233'
+
+  temporal-ui:
+    image: temporalio/ui:latest
+    container_name: los-temporal-ui
+    profiles: ['workflow', 'full']
+    restart: unless-stopped
+    depends_on:
+      - temporal
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://localhost:3000
+    ports:
+      - '8233:8080'
+
+  # ---------------------------------------------------------------------------
+  # Event streaming — profile: events
+  # ---------------------------------------------------------------------------
+  kafka:
+    image: bitnami/kafka:3.9
+    container_name: los-kafka
+    profiles: ['events', 'full']
+    restart: unless-stopped
+    environment:
+      KAFKA_CFG_NODE_ID: 0
+      KAFKA_CFG_PROCESS_ROLES: controller,broker
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: 0@kafka:9093
+      KAFKA_CFG_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_CFG_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE: 'true'
+    ports:
+      - '9092:9092'
+    volumes:
+      - kafka-data:/bitnami/kafka
+
+  # ---------------------------------------------------------------------------
+  # Search projection — profile: search. Never authoritative.
+  # ---------------------------------------------------------------------------
+  opensearch:
+    image: opensearchproject/opensearch:2
+    container_name: los-opensearch
+    profiles: ['search', 'full']
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: 'true'
+      OPENSEARCH_JAVA_OPTS: '-Xms512m -Xmx512m'
+    ports:
+      - '9200:9200'
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+
+volumes:
+  postgres-data:
+  redis-data:
+  minio-data:
+  kafka-data:
+  opensearch-data:

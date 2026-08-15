@@ -1,0 +1,17 @@
+{
+  "name": "@los/kyc",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "kyc",
+    "sourceRoot": "libs/kyc/src",
+    "projectType": "library",
+    "tags": [
+      "type:module",
+      "tier:2",
+      "platform:node",
+      "scope:customer"
+    ]
+  },
+  "dependencies": {}
+}

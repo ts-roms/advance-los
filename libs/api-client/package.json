@@ -1,0 +1,17 @@
+{
+  "name": "@los/api-client",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "api-client",
+    "sourceRoot": "libs/api-client/src",
+    "projectType": "library",
+    "tags": [
+      "type:infra",
+      "tier:1",
+      "platform:web",
+      "scope:platform"
+    ]
+  },
+  "dependencies": {}
+}

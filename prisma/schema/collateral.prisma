@@ -1,0 +1,313 @@
+// =============================================================================
+// Collateral — property, vehicles, valuation and insurance
+//
+// Collateral is modelled as one `Collateral` row carrying everything common to
+// all security (type, declared value, appraised value, lien status) with the
+// type-specific attributes in a companion table. Housing and auto lending have
+// almost nothing in common at the attribute level — a transfer certificate of
+// title and a chassis number do not belong in the same table — but LTV,
+// appraisal, encumbrance and insurance are identical concerns for both, and
+// those live in the shared row.
+// =============================================================================
+
+enum CollateralType {
+  REAL_ESTATE
+  VEHICLE
+  MOTORCYCLE
+  DEPOSIT_HOLD_OUT
+  /// Assignment of receivables, e.g. a post-dated payroll.
+  RECEIVABLE
+  OTHER
+
+  @@map("collateral_type")
+}
+
+enum CollateralStatus {
+  DECLARED
+  PENDING_VALUATION
+  VALUED
+  /// Title/ownership documents verified.
+  VERIFIED
+  /// Security interest perfected (mortgage annotated / chattel registered).
+  PERFECTED
+  REJECTED
+  RELEASED
+
+  @@map("collateral_status")
+}
+
+model Collateral {
+  id            String @id @default(uuid(7))
+  applicationId String
+  application   LoanApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  type   CollateralType
+  status CollateralStatus @default(DECLARED)
+
+  description String?
+
+  // --- Valuation ------------------------------------------------------------
+  /// What the customer says it is worth.
+  declaredValue Decimal @db.Decimal(20, 4)
+  /// What an accredited appraiser says it is worth. Null until appraised.
+  appraisedValue Decimal? @db.Decimal(20, 4)
+  /// The value policy actually lends against — normally the lower of declared,
+  /// appraised and (for vehicles) dealer price. Computed and stored, because the
+  /// LTV in a decision record must not shift when a later appraisal arrives.
+  acceptedValue Decimal? @db.Decimal(20, 4)
+  currency      String   @db.Char(3)
+
+  // --- Encumbrance ----------------------------------------------------------
+  hasExistingLien  Boolean  @default(false)
+  existingLienHolder String?
+  existingLienAmount Decimal? @db.Decimal(20, 4)
+
+  /// Registration reference once the security interest is perfected.
+  perfectionReference String?
+  perfectedAt         DateTime?
+  releasedAt          DateTime?
+
+  propertyDetail PropertyCollateral?
+  vehicleDetail  VehicleCollateral?
+  valuations     CollateralValuation[]
+  insurances     InsurancePolicy[]
+  documents      Document[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([applicationId, type])
+  @@index([status])
+  @@map("collateral")
+}
+
+enum PropertyType {
+  RESIDENTIAL_LOT
+  HOUSE_AND_LOT
+  CONDOMINIUM
+  TOWNHOUSE
+  COMMERCIAL
+  AGRICULTURAL
+  INDUSTRIAL
+
+  @@map("property_type")
+}
+
+enum PropertyTitleType {
+  TRANSFER_CERTIFICATE_OF_TITLE
+  CONDOMINIUM_CERTIFICATE_OF_TITLE
+  ORIGINAL_CERTIFICATE_OF_TITLE
+  TAX_DECLARATION
+  CONTRACT_TO_SELL
+
+  @@map("property_title_type")
+}
+
+model PropertyCollateral {
+  id           String     @id @default(uuid(7))
+  collateralId String     @unique
+  collateral   Collateral @relation(fields: [collateralId], references: [id], onDelete: Cascade)
+
+  propertyType PropertyType
+
+  addressLine1 String
+  addressLine2 String?
+  barangay     String?
+  city         String
+  province     String
+  postalCode   String?
+  countryCode  String  @db.Char(2) @default("PH")
+
+  lotAreaSqm    Decimal? @db.Decimal(14, 4)
+  floorAreaSqm  Decimal? @db.Decimal(14, 4)
+  yearBuilt     Int?
+
+  // --- Title ----------------------------------------------------------------
+  titleType   PropertyTitleType?
+  titleNumber String?
+  /// Registry of Deeds where the title is recorded.
+  registryOffice String?
+  registeredOwner String?
+  taxDeclarationNumber String?
+
+  /// Set once the title has been traced and confirmed unencumbered.
+  titleVerifiedAt DateTime?
+  titleVerifiedByStaffId String?
+  titleVerificationNote  String?
+
+  /// Legal opinion on the security, required for housing loans above a
+  /// configured threshold.
+  legalReviewCompletedAt DateTime?
+  legalReviewOpinion     String?
+
+  // --- Developer / construction --------------------------------------------
+  developerName String?
+  projectName   String?
+  /// True for construction loans, which disburse against progress rather than
+  /// in a single release.
+  isUnderConstruction Boolean @default(false)
+  constructionProgressPercent Decimal? @db.Decimal(9, 6)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([city, province])
+  @@index([titleNumber])
+  @@map("property_collateral")
+}
+
+enum VehicleCondition {
+  BRAND_NEW
+  USED
+  REPOSSESSED
+
+  @@map("vehicle_condition")
+}
+
+model VehicleCollateral {
+  id           String     @id @default(uuid(7))
+  collateralId String     @unique
+  collateral   Collateral @relation(fields: [collateralId], references: [id], onDelete: Cascade)
+
+  make         String
+  model        String
+  variant      String?
+  yearModel    Int
+  condition    VehicleCondition @default(BRAND_NEW)
+  colour       String?
+  bodyType     String?
+  fuelType     String?
+  transmission String?
+  engineDisplacementCc Int?
+
+  /// Unique per vehicle once known. Null while the unit is still being built or
+  /// allocated by the dealer.
+  chassisNumber String? @unique
+  engineNumber  String? @unique
+  plateNumber   String?
+
+  /// Certificate of Registration / Official Receipt, for used units.
+  crNumber String?
+  orNumber String?
+
+  mileageKm Int?
+
+  // --- Dealer and pricing ---------------------------------------------------
+  dealerName        String?
+  dealerBranch      String?
+  dealerContactNo   String?
+  /// Reference to the dealer's quotation, which is also uploaded as a document.
+  quotationReference String?
+  quotationDate     DateTime? @db.Date
+
+  unitPrice        Decimal  @db.Decimal(20, 4)
+  /// Registration, insurance and chattel fees quoted by the dealer.
+  additionalCharges Decimal @default(0) @db.Decimal(20, 4)
+  downPayment      Decimal  @db.Decimal(20, 4)
+
+  // --- Chattel mortgage -----------------------------------------------------
+  chattelMortgageExecutedAt DateTime?
+  chattelRegistrationNumber String?
+  chattelRegisteredAt       DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([make, model, yearModel])
+  @@map("vehicle_collateral")
+}
+
+enum ValuationMethod {
+  DEALER_QUOTATION
+  INTERNAL_APPRAISAL
+  ACCREDITED_APPRAISER
+  MARKET_COMPARISON
+  /// Published depreciation/blue-book table.
+  REFERENCE_TABLE
+
+  @@map("valuation_method")
+}
+
+/// Appraisals are kept as a series, not a single value.
+///
+/// A property may be appraised at origination, again on restructuring, and again
+/// on foreclosure. Overwriting would destroy the basis of the original credit
+/// decision.
+model CollateralValuation {
+  id           String     @id @default(uuid(7))
+  collateralId String
+  collateral   Collateral @relation(fields: [collateralId], references: [id], onDelete: Cascade)
+
+  method ValuationMethod
+  value  Decimal @db.Decimal(20, 4)
+  currency String @db.Char(3)
+
+  /// Forced-sale / distress value, where the appraiser provides one.
+  forcedSaleValue Decimal? @db.Decimal(20, 4)
+
+  appraiserName    String?
+  appraiserLicense String?
+  appraisalFirm    String?
+
+  valuationDate DateTime  @db.Date
+  /// Appraisals go stale; this drives revaluation prompts.
+  validUntil    DateTime? @db.Date
+
+  reportDocumentId String?
+  notes            String?
+
+  /// The valuation the decision engine should use. Exactly one per collateral
+  /// is current at any time; enforced in application code on write.
+  isCurrent Boolean @default(true)
+
+  createdAt DateTime @default(now())
+
+  @@index([collateralId, isCurrent])
+  @@index([collateralId, valuationDate])
+  @@map("collateral_valuation")
+}
+
+enum InsuranceType {
+  /// Motor comprehensive.
+  COMPREHENSIVE_MOTOR
+  COMPULSORY_THIRD_PARTY
+  FIRE_AND_ALLIED_PERILS
+  /// Mortgage redemption insurance — pays the loan on the borrower's death.
+  MORTGAGE_REDEMPTION
+  CREDIT_LIFE
+
+  @@map("insurance_type")
+}
+
+model InsurancePolicy {
+  id           String      @id @default(uuid(7))
+  collateralId String?
+  collateral   Collateral? @relation(fields: [collateralId], references: [id], onDelete: Cascade)
+
+  type     InsuranceType
+  provider String
+  policyNumber String?
+
+  coverageAmount Decimal @db.Decimal(20, 4)
+  premiumAmount  Decimal @db.Decimal(20, 4)
+  currency       String  @db.Char(3)
+
+  /// Whether the lender is named as loss payee / mortgagee. A policy that does
+  /// not name the lender is not security.
+  lenderIsBeneficiary Boolean @default(true)
+
+  effectiveFrom DateTime  @db.Date
+  effectiveTo   DateTime  @db.Date
+
+  /// Premium financed into the loan rather than paid separately.
+  isFinanced Boolean @default(false)
+
+  documentId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([collateralId, type])
+  @@index([effectiveTo])
+  @@map("insurance_policy")
+}

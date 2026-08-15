@@ -1,0 +1,462 @@
+// =============================================================================
+// Loan product engine
+//
+// The five launch products — personal, salary, housing, auto, motorcycle — are
+// rows, not classes. Nothing in the codebase branches on "is this a housing
+// loan"; it asks the product version what it requires.
+//
+// The central idea is the split between LoanProduct and LoanProductVersion:
+//
+//   LoanProduct         stable identity. "Salary Loan" is one thing forever.
+//   LoanProductVersion  the terms in force over a date range: rates, limits,
+//                       fees, eligibility, required documents.
+//
+// An application pins the exact LoanProductVersion it was assessed under. When
+// Credit Policy raises the minimum credit score next quarter, in-flight
+// applications keep the terms they were quoted, booked loans keep the terms
+// they were contracted under, and a regulator asking "what rule did you apply
+// to this file in March?" gets an answer from data rather than from git blame.
+// =============================================================================
+
+enum LoanProductCategory {
+  PERSONAL
+  SALARY
+  HOUSING
+  AUTO
+  MOTORCYCLE
+
+  @@map("loan_product_category")
+}
+
+enum InterestMethod {
+  /// Interest on the declining outstanding principal. Standard amortised loan.
+  REDUCING_BALANCE
+  /// Interest computed on the original principal for the whole term, then
+  /// divided across instalments. Common for motorcycle and appliance lending.
+  FLAT
+  /// Interest deducted up front from the disbursed amount.
+  DISCOUNTED
+  /// Simple interest accrued on actual days outstanding.
+  SIMPLE_ACTUAL_365
+
+  @@map("interest_method")
+}
+
+enum RepaymentFrequency {
+  WEEKLY
+  BIWEEKLY
+  SEMI_MONTHLY
+  MONTHLY
+  QUARTERLY
+
+  @@map("repayment_frequency")
+}
+
+enum DayCountConvention {
+  ACTUAL_365
+  ACTUAL_360
+  THIRTY_360
+
+  @@map("day_count_convention")
+}
+
+model LoanProduct {
+  id       String              @id @default(uuid(7))
+  code     String              @unique
+  name     String
+  category LoanProductCategory
+  description String?
+
+  /// Whether the product may be offered at all. Distinct from a version being
+  /// effective — a live product can have no currently-effective version, which
+  /// means "temporarily not accepting applications".
+  isActive Boolean @default(true)
+
+  /// Display order in the customer portal product picker.
+  sortOrder Int @default(0)
+
+  versions LoanProductVersion[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([category, isActive])
+  @@map("loan_product")
+}
+
+enum ProductVersionStatus {
+  DRAFT
+  /// Awaiting maker-checker sign-off before it can take effect.
+  PENDING_APPROVAL
+  ACTIVE
+  /// Superseded by a later version but retained for historical applications.
+  RETIRED
+
+  @@map("product_version_status")
+}
+
+model LoanProductVersion {
+  id        String      @id @default(uuid(7))
+  productId String
+  product   LoanProduct @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  /// Monotonic per product.
+  versionNumber Int
+  status        ProductVersionStatus @default(DRAFT)
+
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+
+  currency String @db.Char(3)
+
+  // --- Amount and tenure ----------------------------------------------------
+  minAmount Decimal @db.Decimal(20, 4)
+  maxAmount Decimal @db.Decimal(20, 4)
+  /// Applications are rounded/validated to this step, e.g. multiples of 1,000.
+  amountStep Decimal @default(1) @db.Decimal(20, 4)
+
+  minTermMonths Int
+  maxTermMonths Int
+  /// Permitted tenures when the product only allows specific terms
+  /// (e.g. [12, 18, 24, 36]). Empty means any value in the min/max range.
+  allowedTermMonths Int[]
+
+  // --- Pricing --------------------------------------------------------------
+  interestMethod     InterestMethod
+  repaymentFrequency RepaymentFrequency @default(MONTHLY)
+  dayCountConvention DayCountConvention @default(ACTUAL_365)
+
+  /// Nominal annual rate as a decimal fraction: 0.180000 = 18% p.a.
+  baseAnnualRate Decimal  @db.Decimal(9, 6)
+  minAnnualRate  Decimal? @db.Decimal(9, 6)
+  maxAnnualRate  Decimal? @db.Decimal(9, 6)
+
+  /// Risk-based pricing: per risk grade, an adjustment added to the base rate.
+  /// Shape: { "A": 0.0, "B": 0.015, "C": 0.03 }
+  riskPricingAdjustments Json?
+
+  // --- Eligibility thresholds ----------------------------------------------
+  // These are first-class columns rather than JSON because every one of them is
+  // queried, reported on, and displayed in the admin portal. Genuinely bespoke
+  // conditions live in `eligibilityRules` below.
+  minAge Int @default(21)
+  maxAgeAtMaturity Int @default(65)
+
+  minMonthlyGrossIncome Decimal @db.Decimal(20, 4)
+  minEmploymentMonths   Int     @default(0)
+  minBusinessYears      Int?
+
+  /// Maximum total debt service as a fraction of income. 0.400000 = 40%.
+  maxDebtToIncomeRatio Decimal @db.Decimal(9, 6)
+  /// Maximum advance against collateral value. Null for unsecured products.
+  maxLoanToValueRatio  Decimal? @db.Decimal(9, 6)
+
+  minCreditScore Int?
+
+  requiresCollateral  Boolean @default(false)
+  requiresGuarantor   Boolean @default(false)
+  allowsCoBorrower    Boolean @default(true)
+  maxCoBorrowers      Int     @default(1)
+
+  /// Nationalities or residency statuses the product is closed to.
+  excludedNationalities String[]
+
+  // --- Disbursement and repayment behaviour ---------------------------------
+  /// Housing construction loans release funds in tranches against progress.
+  allowsTrancheDisbursement Boolean @default(false)
+  /// Auto and motorcycle loans usually pay the dealer, not the borrower.
+  disburseToDealer          Boolean @default(false)
+  /// Days between approval and first due date.
+  firstPaymentOffsetDays    Int     @default(30)
+  gracePeriodDays           Int     @default(0)
+  allowsEarlySettlement     Boolean @default(true)
+
+  // --- Penalties ------------------------------------------------------------
+  /// Monthly penalty rate applied to overdue amounts, as a decimal fraction.
+  latePenaltyRate       Decimal? @db.Decimal(9, 6)
+  /// Days after due date before a penalty attaches.
+  latePenaltyGraceDays  Int      @default(0)
+  /// Percentage of outstanding principal charged on early settlement.
+  prepaymentPenaltyRate Decimal? @db.Decimal(9, 6)
+
+  // --- Escape hatch ---------------------------------------------------------
+  /// Product-specific configuration that has not (yet) earned a column — for
+  /// example the tranche schedule template for construction loans. Anything
+  /// here that becomes load-bearing should be promoted to a real column.
+  metadata Json?
+
+  // --- Change control -------------------------------------------------------
+  createdByStaffId  String?
+  approvedByStaffId String?
+  approvedAt        DateTime?
+  /// Why this version was created. Required by the admin portal.
+  changeReason      String?
+
+  fees                 ProductFee[]
+  documentRequirements ProductDocumentRequirement[]
+  eligibilityRules     ProductEligibilityRule[]
+  applications         LoanApplication[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([productId, versionNumber])
+  @@index([productId, status, effectiveFrom])
+  @@index([status])
+  @@map("loan_product_version")
+}
+
+enum FeeType {
+  PROCESSING
+  SERVICE
+  DOCUMENTARY_STAMP
+  NOTARIAL
+  APPRAISAL
+  INSURANCE
+  CREDIT_INVESTIGATION
+  REGISTRATION
+  CHATTEL_MORTGAGE
+  TITLE_TRANSFER
+  DISBURSEMENT
+  LATE_PAYMENT
+  PREPAYMENT
+  OTHER
+
+  @@map("fee_type")
+}
+
+enum FeeCalculation {
+  /// A fixed cash amount.
+  FIXED
+  /// A fraction of the approved principal.
+  PERCENTAGE_OF_PRINCIPAL
+  /// A fraction of the collateral or appraised value.
+  PERCENTAGE_OF_COLLATERAL_VALUE
+  /// A fraction of each instalment.
+  PERCENTAGE_OF_INSTALMENT
+  /// Looked up from a band table in `tiers`.
+  TIERED
+
+  @@map("fee_calculation")
+}
+
+enum FeeTiming {
+  /// Taken out of the disbursement proceeds.
+  DEDUCTED_FROM_PROCEEDS
+  /// Added to the financed principal.
+  CAPITALISED
+  /// Collected from the borrower before release.
+  PAID_UPFRONT
+  /// Spread across the amortisation schedule.
+  AMORTISED
+  /// Charged when the triggering event occurs.
+  ON_EVENT
+
+  @@map("fee_timing")
+}
+
+model ProductFee {
+  id               String             @id @default(uuid(7))
+  productVersionId String
+  productVersion   LoanProductVersion @relation(fields: [productVersionId], references: [id], onDelete: Cascade)
+
+  type        FeeType
+  name        String
+  calculation FeeCalculation
+  timing      FeeTiming
+
+  /// Fixed cash amount, or the rate for percentage calculations.
+  amount Decimal? @db.Decimal(20, 4)
+  rate   Decimal? @db.Decimal(9, 6)
+
+  /// Floor and cap applied after calculation.
+  minAmount Decimal? @db.Decimal(20, 4)
+  maxAmount Decimal? @db.Decimal(20, 4)
+
+  /// Band table for TIERED, e.g.
+  /// [{ "upTo": 100000, "amount": 500 }, { "upTo": null, "amount": 1500 }]
+  tiers Json?
+
+  isRefundable Boolean @default(false)
+  isTaxable    Boolean @default(true)
+  isOptional   Boolean @default(false)
+
+  sortOrder Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([productVersionId, type])
+  @@map("product_fee")
+}
+
+/// Which documents a product demands, and under what circumstances.
+///
+/// `conditionExpression` is what keeps this table from needing a row per
+/// permutation: a Certificate of Employment is required only for employed
+/// applicants, an ITR only for the self-employed. The expression is evaluated
+/// by the rule engine in libs/rules against the application's facts.
+model ProductDocumentRequirement {
+  id               String             @id @default(uuid(7))
+  productVersionId String
+  productVersion   LoanProductVersion @relation(fields: [productVersionId], references: [id], onDelete: Cascade)
+
+  documentType DocumentType
+  name         String
+  description  String?
+
+  isMandatory Boolean @default(true)
+  /// Null means "applies to every party"; otherwise scoped to a party role such
+  /// as CO_BORROWER or GUARANTOR.
+  appliesToPartyRole ApplicationPartyRole?
+
+  /// Rule-engine expression; null means unconditionally required.
+  conditionExpression Json?
+
+  /// Documents that go stale — a payslip older than three months is not
+  /// evidence of current income.
+  maxAgeDays Int?
+  /// How many copies/instances are expected, e.g. three months of payslips.
+  minCount   Int @default(1)
+
+  sortOrder Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([productVersionId, isMandatory])
+  @@map("product_document_requirement")
+}
+
+enum EligibilityRuleEffect {
+  /// Failing the rule stops the application from being submitted at all.
+  BLOCK_SUBMISSION
+  /// Failing produces an automatic decline at decisioning.
+  DECLINE
+  /// Failing routes the application to a human.
+  REFER
+  /// Failing attaches a condition to an approval.
+  CONDITION
+  /// Informational only; recorded but does not alter the outcome.
+  WARN
+
+  @@map("eligibility_rule_effect")
+}
+
+/// A named, versioned, data-driven eligibility rule.
+///
+/// This exists so that "we no longer lend to applicants with fewer than six
+/// months' tenure" is a configuration change with an approval trail, rather than
+/// a pull request. `expression` is a JSON rule-engine AST — see libs/rules.
+model ProductEligibilityRule {
+  id               String             @id @default(uuid(7))
+  productVersionId String
+  productVersion   LoanProductVersion @relation(fields: [productVersionId], references: [id], onDelete: Cascade)
+
+  code        String
+  name        String
+  description String?
+
+  expression Json
+  effect     EligibilityRuleEffect
+
+  /// Shown to the customer or the officer when the rule fails. Kept with the
+  /// rule so the message can never drift from the logic.
+  failureMessage String
+
+  /// Lower runs first. Deterministic ordering matters: decisions must be
+  /// reproducible, and that includes the order reasons were recorded in.
+  priority Int @default(100)
+
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([productVersionId, code])
+  @@index([productVersionId, isActive, priority])
+  @@map("product_eligibility_rule")
+}
+
+// =============================================================================
+// Approval authority
+// =============================================================================
+
+/// Who may approve what.
+///
+/// Authority is resolved by finding the narrowest matching row for an
+/// application's amount, product, risk grade and branch. Thresholds are data so
+/// that raising a Credit Manager's limit is an administrative act with an audit
+/// trail, not a deployment.
+model ApprovalMatrix {
+  id   String @id @default(uuid(7))
+  code String @unique
+  name String
+
+  /// Null in any of these means "matches anything".
+  productId     String?
+  branchId      String?
+  branch        Branch? @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  riskGrade     String?
+
+  minAmount Decimal  @db.Decimal(20, 4)
+  maxAmount Decimal? @db.Decimal(20, 4)
+  currency  String   @db.Char(3)
+
+  /// Role that holds authority at this level.
+  requiredRoleCode String
+  /// Sequence in the approval chain: 1 = first approver.
+  stepNumber       Int
+  /// How many distinct holders of the role must sign off. Greater than one
+  /// implements committee approval.
+  requiredApprovals Int @default(1)
+
+  /// Whether the same person may satisfy more than one step. False enforces
+  /// maker-checker separation.
+  allowsSelfApproval Boolean @default(false)
+
+  /// Hours before the pending approval escalates.
+  escalationHours Int?
+  escalationRoleCode String?
+
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive, minAmount, maxAmount])
+  @@index([productId])
+  @@index([branchId])
+  @@map("approval_matrix")
+}
+
+/// An immutable snapshot of a credit policy as it stood when applied.
+///
+/// Decisions reference a policy version. Reproducing a decision means loading
+/// this row, not reconstructing what the configuration probably looked like.
+model PolicyVersion {
+  id      String @id @default(uuid(7))
+  /// CREDIT_POLICY | PRICING | APPROVAL_MATRIX | DOCUMENT_POLICY
+  policyType String
+  versionNumber Int
+
+  /// Full serialised policy at the moment of activation.
+  snapshot Json
+  /// SHA-256 of `snapshot`, so tampering is detectable.
+  snapshotHash String
+
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+
+  createdByStaffId  String?
+  approvedByStaffId String?
+  approvedAt        DateTime?
+  changeReason      String?
+
+  createdAt DateTime @default(now())
+
+  @@unique([policyType, versionNumber])
+  @@index([policyType, effectiveFrom])
+  @@map("policy_version")
+}

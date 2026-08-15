@@ -1,0 +1,17 @@
+{
+  "name": "@los/audit",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "audit",
+    "sourceRoot": "libs/audit/src",
+    "projectType": "library",
+    "tags": [
+      "type:infra",
+      "tier:1",
+      "platform:node",
+      "scope:platform"
+    ]
+  },
+  "dependencies": {}
+}

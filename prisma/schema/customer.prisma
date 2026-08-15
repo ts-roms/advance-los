@@ -1,0 +1,645 @@
+// =============================================================================
+// Customer — the unified borrower profile
+//
+// One customer record is reused across every loan product. A borrower who took
+// a motorcycle loan in 2024 and applies for a housing loan in 2026 is the same
+// Customer row, with the same KYC history and the same verified income records.
+// This is the single most important reuse boundary in the platform: it is what
+// makes "configurable lending platform" true rather than five applications that
+// happen to share a database.
+//
+// Sensitive identifiers (government ID numbers, bank account numbers) are
+// encrypted at the application layer before insert. Columns holding ciphertext
+// are suffixed `Ciphertext`, and each carries the key version used, so keys can
+// be rotated without rewriting history.
+// =============================================================================
+
+enum CustomerStatus {
+  /// Registered but has not completed email/mobile verification.
+  PENDING_VERIFICATION
+  ACTIVE
+  /// Blocked from transacting; existing loans continue to be serviced.
+  SUSPENDED
+  /// Closed at the customer's request or by policy.
+  CLOSED
+
+  @@map("customer_status")
+}
+
+enum CivilStatus {
+  SINGLE
+  MARRIED
+  WIDOWED
+  SEPARATED
+  DIVORCED
+
+  @@map("civil_status")
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+  UNDISCLOSED
+
+  @@map("gender")
+}
+
+model Customer {
+  id             String         @id @default(uuid(7))
+  /// Human-facing reference shown in correspondence and search.
+  customerNumber String         @unique
+  status         CustomerStatus @default(PENDING_VERIFICATION)
+
+  // --- Identity -------------------------------------------------------------
+  firstName  String
+  middleName String?
+  lastName   String
+  suffix     String?
+  dateOfBirth DateTime @db.Date
+  placeOfBirth String?
+  gender      Gender      @default(UNDISCLOSED)
+  civilStatus CivilStatus @default(SINGLE)
+  nationality String      @default("PH") @db.Char(2)
+
+  /// Mother's maiden name — a standard KYC corroborant in PH lending.
+  motherMaidenName String?
+
+  // --- Contact --------------------------------------------------------------
+  email            String    @unique
+  emailVerifiedAt  DateTime?
+  mobileNumber     String    @unique
+  mobileVerifiedAt DateTime?
+
+  // --- Authentication -------------------------------------------------------
+  /// argon2id. Null for a customer created by staff who has not yet activated
+  /// their portal access.
+  passwordHash      String?
+  passwordUpdatedAt DateTime?
+  failedLoginCount  Int       @default(0)
+  lockedUntil       DateTime?
+  lastLoginAt       DateTime?
+  mfaEnrolledAt     DateTime?
+  mfaSecretCiphertext String?
+
+  // --- Denormalised KYC state ----------------------------------------------
+  /// Mirrors the latest KycCase outcome. Denormalised deliberately: eligibility
+  /// checks read it on every application, and the authoritative history stays
+  /// in KycCase.
+  kycStatus     KycStatus @default(NOT_STARTED)
+  kycVerifiedAt DateTime?
+
+  addresses        CustomerAddress[]
+  employments      Employment[]
+  incomes          IncomeSource[]
+  liabilities      Liability[]
+  bankAccounts     BankAccount[]
+  dependents       Dependent[]
+  identityDocuments IdentityDocument[]
+  kycCases         KycCase[]
+  consents         Consent[]
+  sessions         CustomerSession[]
+  applicationRoles ApplicationParty[]
+  documents        Document[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([status])
+  @@index([kycStatus])
+  @@index([lastName, firstName])
+  @@index([dateOfBirth])
+  @@map("customer")
+}
+
+model CustomerSession {
+  id         String   @id @default(uuid(7))
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  tokenHash String @unique
+
+  ipAddress String?
+  userAgent String?
+  deviceId  String?
+
+  mfaSatisfiedAt DateTime?
+
+  createdAt     DateTime  @default(now())
+  lastSeenAt    DateTime  @default(now())
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  revokedReason String?
+
+  @@index([customerId, revokedAt])
+  @@index([expiresAt])
+  @@map("customer_session")
+}
+
+enum AddressType {
+  PERMANENT
+  PRESENT
+  WORK
+  BILLING
+  PROPERTY
+
+  @@map("address_type")
+}
+
+enum ResidenceOwnership {
+  OWNED
+  OWNED_MORTGAGED
+  RENTED
+  LIVING_WITH_RELATIVES
+  COMPANY_PROVIDED
+  OTHER
+
+  @@map("residence_ownership")
+}
+
+model CustomerAddress {
+  id         String      @id @default(uuid(7))
+  customerId String
+  customer   Customer    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  type       AddressType
+
+  line1      String
+  line2      String?
+  barangay   String?
+  city       String
+  province   String
+  postalCode String
+  countryCode String @db.Char(2) @default("PH")
+
+  ownership       ResidenceOwnership?
+  /// Length of stay feeds residential-stability scoring.
+  yearsAtAddress  Int?
+  monthsAtAddress Int?
+
+  isPrimary  Boolean   @default(false)
+  verifiedAt DateTime?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([customerId, type])
+  @@index([city, province])
+  @@map("customer_address")
+}
+
+enum EmploymentType {
+  REGULAR
+  PROBATIONARY
+  CONTRACTUAL
+  PROJECT_BASED
+  PART_TIME
+  SELF_EMPLOYED
+  BUSINESS_OWNER
+  FREELANCE
+  OVERSEAS_WORKER
+  RETIRED
+  UNEMPLOYED
+
+  @@map("employment_type")
+}
+
+model Employment {
+  id         String   @id @default(uuid(7))
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  employerName    String
+  employerTin     String?
+  industry        String?
+  position        String?
+  department      String?
+  employmentType  EmploymentType
+
+  /// Salary loans are underwritten against payroll, so these matter.
+  employeeNumber  String?
+  payrollBankName String?
+  payrollCutOff   String?
+
+  startDate DateTime  @db.Date
+  endDate   DateTime? @db.Date
+  isCurrent Boolean   @default(true)
+
+  employerAddressLine1 String?
+  employerCity         String?
+  employerProvince     String?
+  employerContactNo    String?
+
+  /// Set when a Certificate of Employment or payroll check corroborates this.
+  verifiedAt       DateTime?
+  verificationNote String?
+
+  incomes IncomeSource[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([customerId, isCurrent])
+  @@index([employerName])
+  @@map("employment")
+}
+
+enum IncomeType {
+  BASIC_SALARY
+  ALLOWANCE
+  OVERTIME
+  COMMISSION
+  BONUS
+  THIRTEENTH_MONTH
+  BUSINESS_INCOME
+  RENTAL_INCOME
+  REMITTANCE
+  PENSION
+  INVESTMENT
+  OTHER
+
+  @@map("income_type")
+}
+
+enum IncomeFrequency {
+  DAILY
+  WEEKLY
+  SEMI_MONTHLY
+  MONTHLY
+  QUARTERLY
+  ANNUALLY
+
+  @@map("income_frequency")
+}
+
+/// A single income stream.
+///
+/// Income is modelled as many rows rather than one `monthlyIncome` number so
+/// that affordability can apply a different haircut to each kind: basic salary
+/// is usually taken at 100%, commission at 50%, and a one-off bonus may be
+/// excluded entirely. The haircut is product policy, not a column.
+model IncomeSource {
+  id         String   @id @default(uuid(7))
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  employmentId String?
+  employment   Employment? @relation(fields: [employmentId], references: [id], onDelete: SetNull)
+
+  type      IncomeType
+  frequency IncomeFrequency
+
+  /// Gross amount per `frequency` period, in `currency`.
+  grossAmount Decimal @db.Decimal(20, 4)
+  currency    String  @db.Char(3)
+
+  /// Statutory and other deductions per period, where the customer declares them.
+  deductionsAmount Decimal @default(0) @db.Decimal(20, 4)
+
+  isVerified       Boolean   @default(false)
+  verifiedAt       DateTime?
+  /// Which evidence established this — payslip, bank statement, ITR.
+  verificationSource String?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([customerId, isVerified])
+  @@index([employmentId])
+  @@map("income_source")
+}
+
+enum LiabilityType {
+  CREDIT_CARD
+  PERSONAL_LOAN
+  SALARY_LOAN
+  HOUSING_LOAN
+  AUTO_LOAN
+  MOTORCYCLE_LOAN
+  APPLIANCE_LOAN
+  BUSINESS_LOAN
+  COOPERATIVE_LOAN
+  INFORMAL_LOAN
+  OTHER
+
+  @@map("liability_type")
+}
+
+/// An existing obligation, declared by the customer or discovered on a bureau
+/// report. Both feed debt-to-income; the source is recorded because a declared
+/// liability and a bureau-confirmed one carry different weight in policy.
+model Liability {
+  id         String   @id @default(uuid(7))
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  type           LiabilityType
+  creditorName   String
+  accountNumberCiphertext String?
+  encryptionKeyVersion    Int?
+
+  originalAmount     Decimal? @db.Decimal(20, 4)
+  outstandingBalance Decimal  @db.Decimal(20, 4)
+  monthlyPayment     Decimal  @db.Decimal(20, 4)
+  currency           String   @db.Char(3)
+
+  remainingTermMonths Int?
+  maturityDate        DateTime? @db.Date
+
+  isDeclaredByCustomer Boolean @default(true)
+  /// True when corroborated by a credit bureau report.
+  isBureauReported     Boolean @default(false)
+
+  /// Whether this obligation is included in the DTI calculation. A liability
+  /// being refinanced by the very loan under assessment is excluded, with the
+  /// reason recorded.
+  isIncludedInDti  Boolean @default(true)
+  exclusionReason  String?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([customerId, isIncludedInDti])
+  @@map("liability")
+}
+
+enum BankAccountType {
+  SAVINGS
+  CHECKING
+  PAYROLL
+  EWALLET
+
+  @@map("bank_account_type")
+}
+
+/// Where a disbursement is sent and where a debit is collected from.
+model BankAccount {
+  id         String   @id @default(uuid(7))
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  bankName   String
+  /// Clearing identifier, where the rail requires one.
+  bankCode   String?
+  branchName String?
+  type       BankAccountType
+
+  accountName String
+  /// Encrypted at the application layer. The last four digits are stored
+  /// separately in clear so staff can confirm an account without the platform
+  /// ever decrypting the full number for display.
+  accountNumberCiphertext String
+  encryptionKeyVersion    Int
+  accountNumberLast4      String @db.Char(4)
+  /// Deterministic HMAC of the account number, so duplicates can be detected
+  /// without decrypting anything.
+  accountNumberFingerprint String
+
+  isPrimary          Boolean   @default(false)
+  isVerified         Boolean   @default(false)
+  verifiedAt         DateTime?
+  verificationMethod String?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@unique([customerId, accountNumberFingerprint])
+  @@index([customerId, isPrimary])
+  @@map("bank_account")
+}
+
+model Dependent {
+  id         String   @id @default(uuid(7))
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  fullName     String
+  relationship String
+  dateOfBirth  DateTime? @db.Date
+  isFinanciallyDependent Boolean @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([customerId])
+  @@map("dependent")
+}
+
+// =============================================================================
+// KYC and consent
+// =============================================================================
+
+enum KycStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  PENDING_REVIEW
+  VERIFIED
+  REJECTED
+  /// Verification lapsed and must be refreshed before further lending.
+  EXPIRED
+
+  @@map("kyc_status")
+}
+
+enum KycRiskRating {
+  LOW
+  MEDIUM
+  HIGH
+  PROHIBITED
+
+  @@map("kyc_risk_rating")
+}
+
+/// One pass of customer due diligence. A customer accumulates cases over time —
+/// initial onboarding, periodic refresh, enhanced due diligence triggered by a
+/// large housing loan — and the history is never overwritten.
+model KycCase {
+  id         String   @id @default(uuid(7))
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  status     KycStatus     @default(IN_PROGRESS)
+  riskRating KycRiskRating?
+
+  /// ONBOARDING | PERIODIC_REFRESH | ENHANCED_DUE_DILIGENCE | EVENT_TRIGGERED
+  caseType String
+
+  reviewedByStaffId String?
+  reviewedByStaff   StaffUser? @relation("KycReviewer", fields: [reviewedByStaffId], references: [id], onDelete: SetNull)
+  reviewedAt        DateTime?
+  reviewNote        String?
+  rejectionReason   String?
+
+  /// KYC is not permanent. This drives the refresh queue.
+  verifiedAt DateTime?
+  expiresAt  DateTime?
+
+  checks KycCheck[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([customerId, status])
+  @@index([status, expiresAt])
+  @@map("kyc_case")
+}
+
+enum KycCheckType {
+  IDENTITY_DOCUMENT
+  FACE_MATCH
+  LIVENESS
+  ADDRESS_VERIFICATION
+  SANCTIONS_SCREENING
+  PEP_SCREENING
+  ADVERSE_MEDIA
+  DUPLICATE_CUSTOMER
+
+  @@map("kyc_check_type")
+}
+
+enum KycCheckOutcome {
+  PENDING
+  PASS
+  FAIL
+  /// Machine could not decide; a human must look.
+  REFER
+  SKIPPED
+
+  @@map("kyc_check_outcome")
+}
+
+/// An individual automated or manual check within a case.
+///
+/// `providerResponse` keeps the raw payload from the verification vendor. When
+/// a regulator asks why a customer was onboarded three years ago, the answer has
+/// to be the actual evidence, not a summary of it.
+model KycCheck {
+  id        String          @id @default(uuid(7))
+  kycCaseId String
+  kycCase   KycCase         @relation(fields: [kycCaseId], references: [id], onDelete: Cascade)
+
+  type    KycCheckType
+  outcome KycCheckOutcome @default(PENDING)
+
+  provider        String?
+  providerRef     String?
+  providerResponse Json?
+
+  score      Decimal? @db.Decimal(9, 6)
+  failureReason String?
+
+  performedAt DateTime  @default(now())
+  completedAt DateTime?
+
+  @@index([kycCaseId, type])
+  @@index([outcome])
+  @@map("kyc_check")
+}
+
+enum IdentityDocumentType {
+  PASSPORT
+  DRIVERS_LICENSE
+  NATIONAL_ID
+  UMID
+  SSS_ID
+  GSIS_ID
+  PHILHEALTH_ID
+  TIN_ID
+  POSTAL_ID
+  VOTERS_ID
+  SENIOR_CITIZEN_ID
+  PRC_ID
+  OTHER
+
+  @@map("identity_document_type")
+}
+
+model IdentityDocument {
+  id         String   @id @default(uuid(7))
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  type IdentityDocumentType
+
+  /// The number itself is encrypted; the fingerprint allows duplicate detection
+  /// (the same national ID presented by two "different" customers) without
+  /// decryption.
+  documentNumberCiphertext  String
+  encryptionKeyVersion      Int
+  documentNumberFingerprint String
+  documentNumberLast4       String? @db.Char(4)
+
+  issuingCountry String    @db.Char(2) @default("PH")
+  issuedAt       DateTime? @db.Date
+  expiresAt      DateTime? @db.Date
+
+  /// The scanned image lives in object storage; this is the metadata row.
+  documentId String?   @unique
+  document   Document? @relation(fields: [documentId], references: [id], onDelete: SetNull)
+
+  isVerified Boolean   @default(false)
+  verifiedAt DateTime?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@unique([type, documentNumberFingerprint])
+  @@index([customerId, type])
+  @@index([documentNumberFingerprint])
+  @@map("identity_document")
+}
+
+enum ConsentType {
+  PRIVACY_POLICY
+  TERMS_OF_SERVICE
+  CREDIT_BUREAU_INQUIRY
+  DATA_SHARING
+  MARKETING
+  ELECTRONIC_SIGNATURE
+  AUTO_DEBIT_AUTHORITY
+
+  @@map("consent_type")
+}
+
+/// Consent is an append-only log, not a boolean on the customer.
+///
+/// Proving that a customer agreed to a bureau inquiry requires knowing which
+/// version of which document they accepted, when, and from where. A withdrawn
+/// consent adds a row; it never edits one.
+model Consent {
+  id         String   @id @default(uuid(7))
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  type    ConsentType
+  /// Version of the policy text presented at the time of granting.
+  documentVersion String
+  /// Hash of the exact text shown, so the wording can be proven later.
+  documentHash    String
+
+  /// False rows are withdrawals. Current consent is the most recent row for a
+  /// (customer, type) pair — there is deliberately no mutable `withdrawnAt`
+  /// column, because updating a consent row in place destroys the evidence that
+  /// consent was ever held.
+  isGranted Boolean
+  grantedAt DateTime @default(now())
+
+  ipAddress String?
+  userAgent String?
+  /// Which surface captured it — customer portal, branch tablet, call centre.
+  channel   String?
+
+  loanApplicationId String?
+  loanApplication   LoanApplication? @relation(fields: [loanApplicationId], references: [id], onDelete: SetNull)
+
+  @@index([customerId, type, grantedAt])
+  @@index([loanApplicationId])
+  @@map("consent")
+}

@@ -1,0 +1,212 @@
+// =============================================================================
+// Document management
+//
+// PostgreSQL holds metadata and an object-storage reference. The bytes live in
+// S3-compatible storage. A 40 MB scanned title deed in a `bytea` column bloats
+// every backup, every replica and every `SELECT *` that forgets to exclude it.
+//
+// Documents are versioned rather than replaced: a payslip that is rejected and
+// re-uploaded produces a second version, and the rejected one stays visible with
+// its rejection reason. "Which document did the credit analyst actually see?"
+// must always have an answer.
+// =============================================================================
+
+enum DocumentType {
+  // --- Identity -------------------------------------------------------------
+  GOVERNMENT_ID
+  SECONDARY_ID
+  PROOF_OF_ADDRESS
+  SELFIE
+  SIGNATURE_SPECIMEN
+
+  // --- Income and employment -----------------------------------------------
+  PAYSLIP
+  CERTIFICATE_OF_EMPLOYMENT
+  EMPLOYMENT_CONTRACT
+  BANK_STATEMENT
+  INCOME_TAX_RETURN
+  BIR_2316
+  AUDITED_FINANCIAL_STATEMENT
+  BUSINESS_PERMIT
+  DTI_SEC_REGISTRATION
+
+  // --- Civil status ---------------------------------------------------------
+  MARRIAGE_CERTIFICATE
+  BIRTH_CERTIFICATE
+
+  // --- Property -------------------------------------------------------------
+  TRANSFER_CERTIFICATE_OF_TITLE
+  TAX_DECLARATION
+  REAL_PROPERTY_TAX_RECEIPT
+  LOT_PLAN
+  VICINITY_MAP
+  APPRAISAL_REPORT
+  CONTRACT_TO_SELL
+  DEED_OF_ABSOLUTE_SALE
+  BUILDING_PERMIT
+  OCCUPANCY_PERMIT
+
+  // --- Vehicle --------------------------------------------------------------
+  DEALER_QUOTATION
+  VEHICLE_INVOICE
+  CERTIFICATE_OF_REGISTRATION
+  OFFICIAL_RECEIPT
+  DEED_OF_SALE_VEHICLE
+  CHATTEL_MORTGAGE
+  VEHICLE_INSPECTION_REPORT
+
+  // --- Insurance and legal --------------------------------------------------
+  INSURANCE_POLICY
+  LEGAL_OPINION
+  SPECIAL_POWER_OF_ATTORNEY
+  BOARD_RESOLUTION
+
+  // --- Loan lifecycle -------------------------------------------------------
+  LOAN_CONTRACT
+  PROMISSORY_NOTE
+  DISCLOSURE_STATEMENT
+  AMORTIZATION_SCHEDULE
+  AUTO_DEBIT_AUTHORITY
+  DISBURSEMENT_VOUCHER
+
+  OTHER
+
+  @@map("document_type")
+}
+
+enum DocumentStatus {
+  /// Upload initiated; bytes not yet confirmed in object storage.
+  PENDING_UPLOAD
+  UPLOADED
+  /// Automated processing (virus scan, OCR, classification) in progress.
+  PROCESSING
+  PENDING_REVIEW
+  VERIFIED
+  REJECTED
+  /// Superseded by a newer version.
+  REPLACED
+  EXPIRED
+
+  @@map("document_status")
+}
+
+model Document {
+  id String @id @default(uuid(7))
+
+  type   DocumentType
+  status DocumentStatus @default(PENDING_UPLOAD)
+
+  /// A document may hang off an application, a customer, or a piece of
+  /// collateral. Customer-level documents (a passport) are reused across
+  /// applications instead of being re-uploaded each time.
+  applicationId String?
+  application   LoanApplication? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  collateralId String?
+  collateral   Collateral? @relation(fields: [collateralId], references: [id], onDelete: Cascade)
+
+  /// Which product requirement this upload is answering, when it answers one.
+  requirementId String?
+
+  // --- Current version pointer ---------------------------------------------
+  /// Denormalised from the newest DocumentVersion so that listing a hundred
+  /// documents does not need a hundred subqueries.
+  currentVersionNumber Int    @default(1)
+  fileName             String
+  contentType          String
+  fileSizeBytes        Int
+  /// SHA-256 of the file contents. Detects duplicate uploads and proves the
+  /// stored object has not been altered.
+  contentHash          String
+
+  // --- Object storage -------------------------------------------------------
+  storageBucket String
+  storageKey    String
+  /// Object-storage version id, where the bucket has versioning enabled.
+  storageVersionId String?
+
+  // --- Automated processing -------------------------------------------------
+  virusScanStatus String?  @default("PENDING")
+  virusScannedAt  DateTime?
+
+  ocrCompletedAt DateTime?
+  /// Extracted text, retained for search and for the income-analysis models.
+  ocrText        String?
+  /// Structured extraction, e.g. { "netPay": 32500, "payPeriod": "2026-07" }.
+  extractedData  Json?
+  /// Classifier confidence that this really is the declared `type`. A low score
+  /// routes to human review rather than silently accepting the label.
+  classificationConfidence Decimal? @db.Decimal(9, 6)
+
+  // --- Review ---------------------------------------------------------------
+  reviewedByStaffId String?
+  reviewedByStaff   StaffUser? @relation("DocumentReviewer", fields: [reviewedByStaffId], references: [id], onDelete: SetNull)
+  reviewedAt        DateTime?
+  reviewNote        String?
+  rejectionReason   String?
+  rejectionCode     String?
+
+  // --- Validity -------------------------------------------------------------
+  /// Date on the document itself, used with `maxAgeDays` on the requirement to
+  /// decide whether it is still current evidence.
+  documentDate DateTime? @db.Date
+  expiresAt    DateTime? @db.Date
+
+  uploadedByStaffId    String?
+  uploadedByCustomerId String?
+
+  versions         DocumentVersion[]
+  identityDocument IdentityDocument?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([applicationId, type, status])
+  @@index([customerId, type])
+  @@index([collateralId])
+  @@index([status, createdAt])
+  @@index([contentHash])
+  @@map("document")
+}
+
+/// Every upload against a document, including superseded ones.
+///
+/// Append-only. A rejected version is never deleted: the fact that a customer
+/// first submitted an altered payslip is exactly the kind of thing a fraud
+/// investigation needs, and exactly the kind of thing a naive "replace the file"
+/// implementation destroys.
+model DocumentVersion {
+  id         String   @id @default(uuid(7))
+  documentId String
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  versionNumber Int
+
+  fileName      String
+  contentType   String
+  fileSizeBytes Int
+  contentHash   String
+
+  storageBucket    String
+  storageKey       String
+  storageVersionId String?
+
+  status          DocumentStatus @default(UPLOADED)
+  rejectionReason String?
+
+  uploadedByStaffId    String?
+  uploadedByCustomerId String?
+  uploadedAt           DateTime @default(now())
+
+  /// Why this version was created — INITIAL | REPLACEMENT_AFTER_REJECTION |
+  /// REFRESH_AFTER_EXPIRY | CORRECTION.
+  reason String?
+
+  @@unique([documentId, versionNumber])
+  @@index([documentId, uploadedAt])
+  @@map("document_version")
+}

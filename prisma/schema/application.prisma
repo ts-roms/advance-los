@@ -1,0 +1,509 @@
+// =============================================================================
+// Loan application — origination
+//
+// One application model serves all five products. What differs between a
+// motorcycle loan and a housing loan is which sections the wizard renders, which
+// documents are demanded and which rules are evaluated — and all three of those
+// come from the pinned LoanProductVersion, not from a subclass.
+// =============================================================================
+
+enum ApplicationStatus {
+  /// Customer is still filling in the wizard. Nothing is committed.
+  DRAFT
+  SUBMITTED
+  KYC_REVIEW
+  DOCUMENT_REVIEW
+  CREDIT_ASSESSMENT
+  /// Automated policy returned REFER; a human is deciding.
+  MANUAL_REVIEW
+  PENDING_APPROVAL
+  APPROVED
+  /// Approved subject to conditions the customer must still satisfy.
+  CONDITIONALLY_APPROVED
+  REJECTED
+  /// Withdrawn by the customer.
+  CANCELLED
+  /// Approved but the offer lapsed before acceptance.
+  EXPIRED
+  /// Customer accepted the offer; contract in progress.
+  OFFER_ACCEPTED
+  CONTRACT_SIGNED
+  DISBURSED
+
+  @@map("application_status")
+}
+
+model LoanApplication {
+  id                String @id @default(uuid(7))
+  /// Customer-facing reference, e.g. APP-2026-000123.
+  applicationNumber String @unique
+
+  status ApplicationStatus @default(DRAFT)
+
+  /// The exact product terms this application is assessed under. Pinned at
+  /// creation and never repointed — a later product version must not silently
+  /// re-price an in-flight application.
+  productVersionId String
+  productVersion   LoanProductVersion @relation(fields: [productVersionId], references: [id], onDelete: Restrict)
+
+  branchId String?
+  branch   Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  /// Officer currently responsible for moving this file forward.
+  assignedToStaffId String?
+  assignedToStaff   StaffUser? @relation("ApplicationAssignee", fields: [assignedToStaffId], references: [id], onDelete: SetNull)
+  assignedAt        DateTime?
+
+  // --- What the customer asked for -----------------------------------------
+  requestedAmount     Decimal @db.Decimal(20, 4)
+  requestedTermMonths Int
+  currency            String  @db.Char(3)
+  purpose             String?
+  purposeCategory     String?
+
+  // --- What was ultimately offered -----------------------------------------
+  // Null until a decision is reached. Held separately from the requested values
+  // so that a counter-offer is visible as a counter-offer.
+  approvedAmount     Decimal? @db.Decimal(20, 4)
+  approvedTermMonths Int?
+  approvedAnnualRate Decimal? @db.Decimal(9, 6)
+  /// The instalment implied by the approved terms, computed at decision time
+  /// and retained so the offer letter and the schedule cannot disagree.
+  approvedInstalment Decimal? @db.Decimal(20, 4)
+
+  // --- Wizard state ---------------------------------------------------------
+  /// Which steps the customer has completed, e.g. ["PRODUCT","AMOUNT","PERSONAL"].
+  /// Lets the customer resume a part-finished application on another device.
+  completedSteps String[]
+  currentStep    String?
+  /// Scratch space for in-progress wizard input. Cleared on submission, at
+  /// which point everything has been promoted to real, validated columns.
+  draftData      Json?
+
+  // --- Channel and provenance ----------------------------------------------
+  /// CUSTOMER_PORTAL | BRANCH | CALL_CENTRE | DEALER | AGENT
+  channel        String  @default("CUSTOMER_PORTAL")
+  /// Dealer or partner that introduced the application, where applicable.
+  sourcePartnerId String?
+  referralCode   String?
+
+  // --- Lifecycle timestamps -------------------------------------------------
+  submittedAt DateTime?
+  decidedAt   DateTime?
+  /// Deadline for the customer to accept an approved offer.
+  offerExpiresAt DateTime?
+  acceptedAt  DateTime?
+  disbursedAt DateTime?
+  closedAt    DateTime?
+
+  rejectionReason     String?
+  rejectionReasonCode String?
+  cancellationReason  String?
+
+  /// Temporal workflow handle. Lets staff tooling jump straight to the running
+  /// workflow when an application appears stuck.
+  workflowId    String? @unique
+  workflowRunId String?
+
+  parties          ApplicationParty[]
+  statusHistory    ApplicationStatusHistory[]
+  documents        Document[]
+  collateral       Collateral[]
+  creditAssessments CreditAssessment[]
+  decisions        DecisionRecord[]
+  approvalRequests ApprovalRequest[]
+  conditions       ApprovalCondition[]
+  consents         Consent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@index([productVersionId])
+  @@index([branchId, status])
+  @@index([assignedToStaffId, status])
+  @@index([submittedAt])
+  @@map("loan_application")
+}
+
+enum ApplicationPartyRole {
+  PRIMARY_BORROWER
+  CO_BORROWER
+  GUARANTOR
+  /// Spouse whose consent is required but who is not liable.
+  SPOUSE_CONSENT
+
+  @@map("application_party_role")
+}
+
+/// Links customers to an application in a specific capacity.
+///
+/// A join table rather than a `customerId` column because joint applications,
+/// guarantors and spousal consent are first-class in every one of these
+/// products, and because the same person may hold different roles on different
+/// applications.
+model ApplicationParty {
+  id            String @id @default(uuid(7))
+  applicationId String
+  application   LoanApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  role ApplicationPartyRole
+
+  /// Share of liability for joint applications, as a fraction. Null means
+  /// jointly and severally liable for the whole.
+  liabilityShare Decimal? @db.Decimal(9, 6)
+
+  /// Whether this party's income counts toward affordability. A guarantor's
+  /// usually does not, but is assessed separately.
+  includeIncomeInAffordability Boolean @default(true)
+
+  relationshipToPrimary String?
+
+  /// Each party consents and signs separately.
+  consentedAt DateTime?
+  signedAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([applicationId, customerId, role])
+  @@index([customerId])
+  @@index([applicationId, role])
+  @@map("application_party")
+}
+
+/// Append-only status trail. Never updated, only inserted.
+model ApplicationStatusHistory {
+  id            String @id @default(uuid(7))
+  applicationId String
+  application   LoanApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  fromStatus ApplicationStatus?
+  toStatus   ApplicationStatus
+
+  /// Who moved it. Exactly one of these is set — a transition is either an
+  /// operator action or an automated one, never ambiguously both.
+  actorStaffId    String?
+  actorCustomerId String?
+  /// Set for automated transitions: WORKFLOW | DECISION_ENGINE | SCHEDULER.
+  actorSystem     String?
+
+  reason String?
+  note   String?
+
+  /// Correlation id of the request or workflow that caused the transition.
+  correlationId String?
+
+  occurredAt DateTime @default(now())
+
+  @@index([applicationId, occurredAt])
+  @@index([toStatus, occurredAt])
+  @@map("application_status_history")
+}
+
+// =============================================================================
+// Credit assessment and decisioning
+// =============================================================================
+
+enum RiskGrade {
+  A
+  B
+  C
+  D
+  E
+
+  @@map("risk_grade")
+}
+
+/// A computed affordability and risk picture at a point in time.
+///
+/// Every input is stored alongside every output. Reproducing an assessment must
+/// not require re-reading the customer's current profile, because that profile
+/// will have changed.
+model CreditAssessment {
+  id            String @id @default(uuid(7))
+  applicationId String
+  application   LoanApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  /// Increments per re-assessment; the previous rows are retained.
+  sequenceNumber Int
+
+  // --- Income ---------------------------------------------------------------
+  grossMonthlyIncome    Decimal @db.Decimal(20, 4)
+  /// After the per-income-type haircuts defined by product policy.
+  recognisedMonthlyIncome Decimal @db.Decimal(20, 4)
+  statutoryDeductions   Decimal @db.Decimal(20, 4)
+  netMonthlyIncome      Decimal @db.Decimal(20, 4)
+
+  // --- Obligations ----------------------------------------------------------
+  existingMonthlyObligations Decimal @db.Decimal(20, 4)
+  proposedInstalment         Decimal @db.Decimal(20, 4)
+  totalMonthlyObligations    Decimal @db.Decimal(20, 4)
+  disposableIncome           Decimal @db.Decimal(20, 4)
+
+  // --- Ratios ---------------------------------------------------------------
+  debtToIncomeRatio    Decimal  @db.Decimal(9, 6)
+  loanToValueRatio     Decimal? @db.Decimal(9, 6)
+  /// Disposable income as a multiple of the proposed instalment.
+  debtServiceCoverage  Decimal? @db.Decimal(9, 6)
+  existingExposure     Decimal  @default(0) @db.Decimal(20, 4)
+
+  currency String @db.Char(3)
+
+  // --- Scoring --------------------------------------------------------------
+  internalScore Int?
+  bureauScore   Int?
+  bureauName    String?
+  bureauReportRef String?
+  riskGrade     RiskGrade?
+
+  /// Model recommendation, kept strictly advisory. See ADR-0006: a model may
+  /// inform a decision but may not be the decision.
+  modelName       String?
+  modelVersion    String?
+  modelScore      Decimal? @db.Decimal(9, 6)
+  /// Feature attributions, so a recommendation can be explained to a customer
+  /// and to a regulator rather than asserted.
+  modelExplanation Json?
+
+  affordableAmount Decimal? @db.Decimal(20, 4)
+  affordableInstalment Decimal? @db.Decimal(20, 4)
+
+  /// Complete input snapshot the calculation ran against.
+  inputSnapshot Json
+
+  calculatedAt   DateTime @default(now())
+  calculatedBy   String?
+  /// Engine version, so a change in calculation logic is attributable.
+  engineVersion  String
+
+  decisions DecisionRecord[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([applicationId, sequenceNumber])
+  @@index([applicationId, calculatedAt])
+  @@index([riskGrade])
+  @@map("credit_assessment")
+}
+
+enum DecisionOutcome {
+  APPROVE
+  DECLINE
+  REFER
+  CONDITIONAL_APPROVAL
+
+  @@map("decision_outcome")
+}
+
+enum DecisionSource {
+  /// Produced by the deterministic rule engine.
+  AUTOMATED_POLICY
+  /// A human overrode or supplied the decision.
+  MANUAL
+  /// Human decision that contradicts the automated one — always reportable.
+  OVERRIDE
+
+  @@map("decision_source")
+}
+
+/// An immutable record of one credit decision.
+///
+/// This is the table a regulator or an internal auditor will actually read. It
+/// must answer, without reference to the codebase: what was decided, on what
+/// inputs, under which policy version, by which rules, by whom, and when.
+/// Rows are inserted, never updated — a changed mind is a new row.
+model DecisionRecord {
+  id            String @id @default(uuid(7))
+  applicationId String
+  application   LoanApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  creditAssessmentId String?
+  creditAssessment   CreditAssessment? @relation(fields: [creditAssessmentId], references: [id], onDelete: SetNull)
+
+  outcome DecisionOutcome
+  source  DecisionSource
+
+  /// Machine-readable primary reason, e.g. DTI_EXCEEDED.
+  reasonCode String?
+  /// Customer-facing explanation.
+  reasonText String?
+
+  // --- Reproducibility ------------------------------------------------------
+  /// Policy in force when this ran.
+  policyVersionId String?
+  /// Product terms in force when this ran.
+  productVersionId String?
+  /// Rule engine build that evaluated the expressions.
+  engineVersion   String
+
+  /// Every rule considered, with its inputs and its result, in evaluation
+  /// order. Shape:
+  /// [{ "code": "MIN_CREDIT_SCORE", "expression": {...}, "inputs": {...},
+  ///    "passed": false, "effect": "DECLINE", "message": "..." }]
+  rulesEvaluated Json
+  /// The exact facts the rules were evaluated against.
+  inputSnapshot  Json
+  /// The engine's full output before any human intervention.
+  outputSnapshot Json
+
+  // --- Attribution ----------------------------------------------------------
+  decidedByStaffId String?
+  decidedBySystem  String?
+  decidedAt        DateTime @default(now())
+
+  /// When a human contradicts the automated outcome, both the original and the
+  /// justification are retained. Overrides are a supervised population.
+  overridesDecisionId String?
+  overrideReason      String?
+
+  correlationId String?
+
+  conditions ApprovalCondition[]
+
+  createdAt DateTime @default(now())
+
+  @@index([applicationId, decidedAt])
+  @@index([outcome, decidedAt])
+  @@index([source])
+  @@map("decision_record")
+}
+
+enum ConditionStatus {
+  OPEN
+  SATISFIED
+  WAIVED
+  BREACHED
+
+  @@map("condition_status")
+}
+
+/// A precondition attached to a conditional approval.
+model ApprovalCondition {
+  id            String @id @default(uuid(7))
+  applicationId String
+  application   LoanApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  decisionId String?
+  decision   DecisionRecord? @relation(fields: [decisionId], references: [id], onDelete: SetNull)
+
+  code        String
+  description String
+  status      ConditionStatus @default(OPEN)
+
+  /// Whether the condition blocks disbursement or merely release of the file.
+  blocksDisbursement Boolean @default(true)
+  dueDate            DateTime?
+
+  satisfiedAt        DateTime?
+  satisfiedByStaffId String?
+  satisfactionNote   String?
+
+  waivedAt        DateTime?
+  waivedByStaffId String?
+  waiverReason    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([applicationId, status])
+  @@map("approval_condition")
+}
+
+// =============================================================================
+// Approvals — maker-checker
+// =============================================================================
+
+enum ApprovalRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  /// Timed out and moved up the chain.
+  ESCALATED
+  /// Superseded, e.g. the application was withdrawn.
+  CANCELLED
+
+  @@map("approval_request_status")
+}
+
+/// One step in an approval chain.
+///
+/// The authority that applied is snapshotted onto the row (`requiredRoleCode`,
+/// `matrixCode`) rather than only referenced, so that later edits to the
+/// approval matrix cannot rewrite the history of who was entitled to approve
+/// what.
+model ApprovalRequest {
+  id            String @id @default(uuid(7))
+  applicationId String
+  application   LoanApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  stepNumber       Int
+  status           ApprovalRequestStatus @default(PENDING)
+  requiredRoleCode String
+  matrixCode       String?
+  requiredApprovals Int @default(1)
+  receivedApprovals Int @default(0)
+
+  /// The amount that determined which authority level applies.
+  amountAtRequest Decimal @db.Decimal(20, 4)
+  currency        String  @db.Char(3)
+  riskGradeAtRequest RiskGrade?
+
+  dueAt       DateTime?
+  escalatedAt DateTime?
+  completedAt DateTime?
+
+  actions ApprovalAction[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([applicationId, stepNumber])
+  @@index([status, dueAt])
+  @@index([requiredRoleCode, status])
+  @@map("approval_request")
+}
+
+enum ApprovalActionType {
+  APPROVE
+  REJECT
+  /// Send back for more information.
+  RETURN
+  DELEGATE
+  COMMENT
+
+  @@map("approval_action_type")
+}
+
+/// An individual act by an individual person. Append-only.
+model ApprovalAction {
+  id                String @id @default(uuid(7))
+  approvalRequestId String
+  approvalRequest   ApprovalRequest @relation(fields: [approvalRequestId], references: [id], onDelete: Cascade)
+
+  staffId String
+  staff   StaffUser @relation(fields: [staffId], references: [id], onDelete: Restrict)
+
+  type ApprovalActionType
+  /// Role the actor held at the time — snapshotted, because role assignments
+  /// change and an approval must remain attributable to the authority actually
+  /// exercised.
+  actorRoleCode String
+
+  comment String?
+
+  /// Populated when the approver alters the terms rather than simply assenting.
+  amendedAmount     Decimal? @db.Decimal(20, 4)
+  amendedTermMonths Int?
+  amendedRate       Decimal? @db.Decimal(9, 6)
+
+  ipAddress String?
+  actedAt   DateTime @default(now())
+
+  @@index([approvalRequestId, actedAt])
+  @@index([staffId, actedAt])
+  @@map("approval_action")
+}

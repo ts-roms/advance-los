@@ -1,0 +1,17 @@
+{
+  "name": "@los/loan-products",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "loan-products",
+    "sourceRoot": "libs/loan-products/src",
+    "projectType": "library",
+    "tags": [
+      "type:module",
+      "tier:2",
+      "platform:node",
+      "scope:product"
+    ]
+  },
+  "dependencies": {}
+}

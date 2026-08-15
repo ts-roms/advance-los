@@ -1,0 +1,17 @@
+{
+  "name": "@los/rules",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "rules",
+    "sourceRoot": "libs/rules/src",
+    "projectType": "library",
+    "tags": [
+      "type:util",
+      "tier:0",
+      "platform:shared",
+      "scope:foundation"
+    ]
+  },
+  "dependencies": {}
+}

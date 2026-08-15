@@ -1,0 +1,266 @@
+// =============================================================================
+// Platform concerns — audit, event outbox, idempotency, notifications
+//
+// These tables are cross-cutting: they belong to no bounded context and every
+// bounded context writes to them.
+// =============================================================================
+
+/// Append-only audit trail.
+///
+/// Answers WHO did WHAT, WHEN, from WHERE, what it looked like BEFORE and AFTER,
+/// and WHY. Every field of that sentence is a column, because an audit record
+/// that omits any one of them fails the first time someone actually needs it.
+///
+/// Append-only is enforced in the database, not merely by convention: a trigger
+/// created in migration rejects UPDATE and DELETE on this table outright, so
+/// neither application code nor a compromised account with table privileges can
+/// quietly revise history.
+model AuditLog {
+  id String @id @default(uuid(7))
+
+  // --- WHAT -----------------------------------------------------------------
+  /// Dotted action, e.g. `loan_application.approved`, `document.rejected`.
+  action String
+  /// Aggregate type, e.g. `LoanApplication`.
+  entityType String
+  entityId   String
+
+  // --- WHO ------------------------------------------------------------------
+  actorType String
+  actorId   String?
+  /// Display name captured at the time. Staff leave; the record must stay
+  /// readable without joining to a row that may since have been anonymised.
+  actorName String?
+  /// Role exercised, snapshotted for the same reason.
+  actorRole String?
+
+  /// Set when a staff member is acting on a customer's behalf.
+  onBehalfOfCustomerId String?
+
+  // --- WHERE ----------------------------------------------------------------
+  ipAddress String?
+  userAgent String?
+  /// API | CUSTOMER_PORTAL | STAFF_PORTAL | ADMIN_PORTAL | WORKER | SYSTEM
+  channel   String?
+  sessionId String?
+
+  // --- BEFORE / AFTER -------------------------------------------------------
+  /// Null for creation. Sensitive fields are redacted before write — an audit
+  /// log must not become a second, unencrypted copy of everyone's ID numbers.
+  beforeState Json?
+  /// Null for deletion.
+  afterState  Json?
+  /// Field names that actually changed, so the UI can highlight them without
+  /// diffing two large JSON blobs client-side.
+  changedFields String[]
+
+  // --- WHY ------------------------------------------------------------------
+  /// Operator-supplied justification. Mandatory for overrides, waivers and
+  /// manual status changes; enforced in the application layer.
+  reason String?
+
+  /// Ties this entry to the HTTP request or workflow that produced it, so a
+  /// single customer action can be reconstructed across services.
+  correlationId String?
+  requestId     String?
+
+  occurredAt DateTime @default(now())
+
+  @@index([entityType, entityId, occurredAt])
+  @@index([actorId, occurredAt])
+  @@index([action, occurredAt])
+  @@index([correlationId])
+  @@index([occurredAt])
+  @@map("audit_log")
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+  /// Exhausted retries; requires operator attention.
+  DEAD_LETTER
+
+  @@map("outbox_status")
+}
+
+/// Transactional outbox.
+///
+/// Domain events are inserted in the *same transaction* as the state change that
+/// produced them. A relay process then publishes them to Kafka and marks them
+/// published.
+///
+/// The alternative — writing to the database and then publishing to Kafka — has
+/// no atomicity: a crash between the two either loses an event or emits one for
+/// a transaction that rolled back. In a lending system that means a disbursement
+/// notification for a loan that was never booked. The outbox trades exactly-once
+/// (which is unavailable) for at-least-once with a stable ordering, and
+/// consumers deduplicate on `id`.
+model OutboxEvent {
+  id String @id @default(uuid(7))
+
+  /// Aggregate that emitted the event.
+  aggregateType String
+  aggregateId   String
+
+  /// e.g. `LoanApproved`, `DocumentUploaded`.
+  eventType    String
+  /// Payload schema version, so consumers can handle an evolving contract.
+  eventVersion Int    @default(1)
+  payload      Json
+
+  /// Partition key. Events for one application must arrive in order, so they
+  /// share a key.
+  partitionKey String?
+  topic        String
+
+  status       OutboxStatus @default(PENDING)
+  attemptCount Int          @default(0)
+  lastError    String?
+  nextAttemptAt DateTime?
+
+  correlationId String?
+  causationId   String?
+
+  occurredAt  DateTime  @default(now())
+  publishedAt DateTime?
+
+  @@index([status, nextAttemptAt])
+  @@index([aggregateType, aggregateId])
+  @@index([occurredAt])
+  @@map("outbox_event")
+}
+
+/// Idempotency records for operations that move money or create obligations.
+///
+/// A client supplies an `Idempotency-Key` header. The first request stores its
+/// key, a fingerprint of the request body and, on success, the response. A
+/// replay returns the stored response instead of disbursing twice.
+///
+/// `requestFingerprint` exists to catch a subtler bug than a simple retry: the
+/// same key sent with a *different* body. That is a client defect, and the
+/// correct answer is a 422 rather than either duplicating the payment or
+/// silently returning an unrelated response.
+model IdempotencyKey {
+  id  String @id @default(uuid(7))
+  key String
+
+  /// Namespaced per operation so an unrelated endpoint cannot collide.
+  operation String
+
+  /// Whichever principal issued the request; a key is scoped to its owner so
+  /// one caller cannot replay another's operation.
+  ownerType String
+  ownerId   String
+
+  /// SHA-256 of the canonicalised request body.
+  requestFingerprint String
+
+  /// IN_PROGRESS | COMPLETED | FAILED
+  status String @default("IN_PROGRESS")
+
+  responseStatusCode Int?
+  responseBody       Json?
+
+  /// Set while a request is in flight, so a concurrent duplicate can be told to
+  /// retry rather than being allowed to run in parallel.
+  lockedAt  DateTime?
+  expiresAt DateTime
+
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  @@unique([operation, ownerType, ownerId, key])
+  @@index([expiresAt])
+  @@map("idempotency_key")
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+  PUSH
+  IN_APP
+
+  @@map("notification_channel")
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENDING
+  SENT
+  DELIVERED
+  FAILED
+  /// Recipient has opted out of this category.
+  SUPPRESSED
+
+  @@map("notification_status")
+}
+
+/// A message template, editable by administrators without a deployment.
+model NotificationTemplate {
+  id      String              @id @default(uuid(7))
+  code    String
+  channel NotificationChannel
+  locale  String              @default("en-PH")
+
+  subject  String?
+  body     String
+  /// Variables the template expects, e.g. ["customerName","amount","dueDate"].
+  /// Rendering validates against this so a missing variable is caught at save
+  /// time rather than producing "Dear ," in a customer's inbox.
+  variables String[]
+
+  isActive Boolean @default(true)
+  version  Int     @default(1)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([code, channel, locale, version])
+  @@index([code, channel, isActive])
+  @@map("notification_template")
+}
+
+model Notification {
+  id String @id @default(uuid(7))
+
+  channel NotificationChannel
+  status  NotificationStatus  @default(QUEUED)
+
+  recipientCustomerId String?
+  recipientStaffId    String?
+  /// Resolved destination, retained so a delivery failure can be investigated
+  /// even after the recipient updates their contact details.
+  recipientAddress    String
+
+  templateCode    String?
+  templateVersion Int?
+  subject         String?
+  body            String
+
+  /// What this message is about, for threading in the in-app inbox.
+  relatedEntityType String?
+  relatedEntityId   String?
+
+  provider         String?
+  providerMessageId String?
+  providerResponse Json?
+
+  attemptCount Int       @default(0)
+  lastError    String?
+  scheduledFor DateTime?
+  sentAt       DateTime?
+  deliveredAt  DateTime?
+  readAt       DateTime?
+
+  correlationId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([recipientCustomerId, createdAt])
+  @@index([recipientStaffId, readAt])
+  @@index([status, scheduledFor])
+  @@index([relatedEntityType, relatedEntityId])
+  @@map("notification")
+}

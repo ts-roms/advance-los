@@ -1,0 +1,59 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Nx
+.nx/cache
+.nx/workspace-data
+dist/
+tmp/
+out-tsc/
+
+# Next.js
+.next/
+.vercel/
+next-env.d.ts
+
+# NestJS
+apps/api/dist/
+apps/worker/dist/
+
+# Prisma generated client
+prisma/generated/
+libs/database/src/generated/
+
+# Environment — never commit real secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Test / coverage
+coverage/
+.vitest/
+playwright-report/
+test-results/
+blob-report/
+
+# Editors / OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.DS_Store
+Thumbs.db
+*.swp
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Local infrastructure volumes
+infrastructure/docker/.data/
+
+vitest.config.*.timestamp*
+
+# Next.js
+.next
+out

@@ -1,0 +1,17 @@
+{
+  "name": "@los/documents",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "documents",
+    "sourceRoot": "libs/documents/src",
+    "projectType": "library",
+    "tags": [
+      "type:module",
+      "tier:2",
+      "platform:node",
+      "scope:documents"
+    ]
+  },
+  "dependencies": {}
+}

@@ -1,0 +1,9 @@
+node_modules
+dist
+.next
+coverage
+.nx
+pnpm-lock.yaml
+prisma/generated
+libs/database/src/generated
+CHANGELOG.md

@@ -1,0 +1,17 @@
+{
+  "name": "@los/customer",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "customer",
+    "sourceRoot": "libs/customer/src",
+    "projectType": "library",
+    "tags": [
+      "type:module",
+      "tier:2",
+      "platform:node",
+      "scope:customer"
+    ]
+  },
+  "dependencies": {}
+}

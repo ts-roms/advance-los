@@ -1,0 +1,17 @@
+{
+  "name": "@los/shared",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "shared",
+    "sourceRoot": "libs/shared/src",
+    "projectType": "library",
+    "tags": [
+      "type:contract",
+      "tier:0",
+      "platform:shared",
+      "scope:foundation"
+    ]
+  },
+  "dependencies": {}
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@los/auth",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "auth",
+    "sourceRoot": "libs/auth/src",
+    "projectType": "library",
+    "tags": [
+      "type:infra",
+      "tier:1",
+      "platform:node",
+      "scope:platform"
+    ]
+  },
+  "dependencies": {}
+}

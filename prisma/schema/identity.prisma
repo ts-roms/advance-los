@@ -1,0 +1,211 @@
+// =============================================================================
+// Identity, access control and organisational structure
+//
+// Two populations authenticate against this platform and they are deliberately
+// kept as separate tables rather than one `User` with a discriminator:
+//
+//   StaffUser     employees, authenticated through the corporate IdP (OIDC),
+//                 governed by RBAC + approval authority.
+//   Customer      borrowers, authenticated with credentials + OTP, who must
+//                 never be able to hold a staff permission by any code path.
+//
+// A single shared table is how privilege-escalation bugs happen: one wrong
+// `where` clause and a borrower row carries a credit-approval role. Separating
+// them makes that class of bug unrepresentable rather than merely unlikely.
+// Customer authentication lives in customer.prisma.
+// =============================================================================
+
+/// A branch or business unit. Approval authority and application routing are
+/// both scoped by branch.
+model Branch {
+  id        String  @id @default(uuid(7))
+  code      String  @unique
+  name      String
+  isActive  Boolean @default(true)
+
+  addressLine1 String?
+  addressLine2 String?
+  city         String?
+  province     String?
+  postalCode   String?
+  countryCode  String  @default("PH") @db.Char(2)
+
+  /// Self-referencing hierarchy: branch -> area -> region -> head office.
+  parentBranchId String?
+  parentBranch   Branch?  @relation("BranchHierarchy", fields: [parentBranchId], references: [id], onDelete: Restrict)
+  childBranches  Branch[] @relation("BranchHierarchy")
+
+  staff            StaffUser[]
+  loanApplications LoanApplication[]
+  approvalMatrices ApprovalMatrix[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([parentBranchId])
+  @@index([isActive])
+  @@map("branch")
+}
+
+enum StaffStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+  DISABLED
+
+  @@map("staff_status")
+}
+
+/// An employee of the lending institution.
+model StaffUser {
+  id           String      @id @default(uuid(7))
+  employeeNo   String      @unique
+  email        String      @unique
+  firstName    String
+  lastName     String
+  status       StaffStatus @default(INVITED)
+
+  /// Subject claim from the corporate IdP. Null until first SSO sign-in; the
+  /// local password below is the development / break-glass path only.
+  oidcSubject  String? @unique
+
+  /// argon2id hash. Never populated when `oidcSubject` is set.
+  passwordHash String?
+  passwordUpdatedAt DateTime?
+
+  mfaEnrolledAt DateTime?
+  /// Encrypted at the application layer before it reaches this column.
+  mfaSecretCiphertext String?
+
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime?
+  lastLoginAt      DateTime?
+
+  branchId String?
+  branch   Branch? @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  roles            StaffRoleAssignment[]
+  sessions         StaffSession[]
+  approvalActions  ApprovalAction[]
+  assignedApplications LoanApplication[] @relation("ApplicationAssignee")
+  documentReviews  Document[]           @relation("DocumentReviewer")
+  kycReviews       KycCase[]            @relation("KycReviewer")
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([branchId])
+  @@index([status])
+  @@index([email])
+  @@map("staff_user")
+}
+
+/// A named bundle of permissions. Roles are seeded configuration, not code.
+model Role {
+  id          String  @id @default(uuid(7))
+  code        String  @unique
+  name        String
+  description String?
+  /// System roles cannot be edited or deleted through the admin portal.
+  isSystem    Boolean @default(false)
+
+  permissions RolePermission[]
+  assignments StaffRoleAssignment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("role")
+}
+
+/// A single capability, e.g. `loan_application.approve`.
+///
+/// Permissions are rows rather than a TypeScript enum so that a new capability
+/// can be introduced, granted and audited without a deployment — and so that
+/// the admin portal can render the full grid from the database.
+model Permission {
+  id          String  @id @default(uuid(7))
+  code        String  @unique
+  resource    String
+  action      String
+  description String?
+
+  roles RolePermission[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([resource, action])
+  @@index([resource])
+  @@map("permission")
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  grantedAt DateTime @default(now())
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permission")
+}
+
+/// Role assignments are scoped and time-bounded, which is what lets a Credit
+/// Manager cover another branch for two weeks without a permanent grant.
+model StaffRoleAssignment {
+  id      String @id @default(uuid(7))
+  staffId String
+  roleId  String
+
+  staff StaffUser @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  role  Role      @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  /// Null means the assignment applies at every branch.
+  scopeBranchId String?
+
+  effectiveFrom DateTime  @default(now())
+  effectiveTo   DateTime?
+
+  grantedByStaffId String?
+
+  createdAt DateTime @default(now())
+
+  @@unique([staffId, roleId, scopeBranchId])
+  @@index([roleId])
+  @@index([staffId, effectiveFrom, effectiveTo])
+  @@map("staff_role_assignment")
+}
+
+/// Server-side session. The cookie carries an opaque handle; everything that
+/// matters — including revocation — is decided here, so a stolen cookie can be
+/// killed centrally instead of waiting for a JWT to expire.
+model StaffSession {
+  id      String @id @default(uuid(7))
+  staffId String
+  staff   StaffUser @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  /// SHA-256 of the session token. The token itself is never stored, so a
+  /// database disclosure does not hand over live sessions.
+  tokenHash String @unique
+
+  ipAddress String?
+  userAgent String?
+  /// Stable per-device fingerprint, used to surface "new device" warnings.
+  deviceId  String?
+
+  mfaSatisfiedAt DateTime?
+
+  createdAt      DateTime  @default(now())
+  lastSeenAt     DateTime  @default(now())
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  revokedReason  String?
+
+  @@index([staffId, revokedAt])
+  @@index([expiresAt])
+  @@map("staff_session")
+}

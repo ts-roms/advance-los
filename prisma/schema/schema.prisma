@@ -1,0 +1,50 @@
+// =============================================================================
+// Datasource and client generation
+//
+// PostgreSQL is the system of record. Redis, OpenSearch and Kafka are all
+// derived or transient — anything that matters can be rebuilt from here.
+// =============================================================================
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../../libs/database/src/generated"
+  // The API and worker are NestJS applications compiled to CommonJS.
+  moduleFormat = "cjs"
+  runtime      = "nodejs"
+}
+
+// Prisma 7 no longer accepts connection URLs here. Migration URLs live in
+// prisma.config.ts; the runtime client is constructed with a driver adapter
+// (see libs/database).
+datasource db {
+  provider = "postgresql"
+}
+
+// -----------------------------------------------------------------------------
+// Conventions used throughout this schema
+//
+// Identifiers   UUIDv7. Time-ordered, so B-tree index locality stays good as the
+//               loan book grows, without leaking a guessable sequence the way a
+//               bigserial primary key does on a public API.
+//
+// Money         Decimal(20,4) plus an explicit ISO-4217 currency column on the
+//               owning aggregate. Never a float. Four decimal places, not two:
+//               daily interest accrual and fee proration produce sub-centavo
+//               intermediates that must not be rounded until they are posted.
+//               A bare amount column is meaningless without its currency, so the
+//               two always travel together.
+//
+// Rates         Decimal(9,6) — a nominal rate stored as a decimal fraction
+//               (0.125000 = 12.5%), giving six places of precision so that
+//               monthly and daily derivations stay exact.
+//
+// Percentages   Decimal(9,6) as a fraction, same reasoning (DTI, LTV).
+//
+// Soft delete   `deletedAt` appears only on mutable master data (people, config).
+//               Financial records are never deleted or soft-deleted; they are
+//               reversed with a compensating entry. See platform.prisma.
+//
+// Timestamps    `createdAt` / `updatedAt` on every table. Business-effective
+//               dates are modelled separately and explicitly wherever the date
+//               a thing *happened* differs from the date it was *recorded*.
+// -----------------------------------------------------------------------------
