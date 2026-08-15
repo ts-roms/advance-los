@@ -4,7 +4,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TerminusModule } from '@nestjs/terminus';
 import { DatabaseModule } from '@los/database';
-import { PermissionsGuard } from '@los/auth';
+import { AuthModule, PermissionsGuard, SessionGuard } from '@los/auth';
 import { LoanProductsModule } from '@los/loan-products';
 import { LoanApplicationsModule } from '@los/loan-applications';
 import { validateEnvironment } from '../config/environment';
@@ -28,6 +28,7 @@ import { HealthController } from './health.controller';
 
     TerminusModule,
     DatabaseModule,
+    AuthModule,
     LoanProductsModule,
     LoanApplicationsModule,
   ],
@@ -36,6 +37,9 @@ import { HealthController } from './health.controller';
     // Rate limiting first: an unauthenticated flood should be rejected before
     // it reaches session lookup, which costs a database round trip.
     { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // Identity before authorisation: SessionGuard answers "who are you?" and
+    // never rejects; PermissionsGuard answers "may you?" and does.
+    { provide: APP_GUARD, useClass: SessionGuard },
     // Registered globally so authorisation is deny-by-default. A controller
     // added without decorators is protected; exposure requires an explicit
     // @Public(). The reverse arrangement means one forgotten decorator

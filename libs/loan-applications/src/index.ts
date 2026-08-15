@@ -1,6 +1,4 @@
-// Domain — pure derivation and lifecycle rules
 export * from './domain/wizard';
 export * from './domain/status';
-
-// Presentation — HTTP
+export * from './domain/submission';
 export * from './presentation/loan-applications.module';

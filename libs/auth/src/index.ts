@@ -2,9 +2,16 @@
 export * from './domain/ports';
 export * from './domain/credential-policy';
 
+// Application — use cases
+export * from './application/staff-authentication.service';
+
 // Infrastructure — adapters
 export * from './infrastructure/crypto-adapters';
+export * from './infrastructure/prisma-auth.repositories';
 
-// Presentation — guards and decorators
+// Presentation — guards, decorators, HTTP
 export * from './presentation/decorators';
 export * from './presentation/permissions.guard';
+export * from './presentation/session.guard';
+export * from './presentation/auth.controller';
+export * from './presentation/auth.module';
