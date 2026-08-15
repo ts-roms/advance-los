@@ -4,7 +4,6 @@ import {
   canApproveApplication,
   compareDecimalStrings,
   evaluateAccess,
-  hasPermission,
   isWithinBranchScope,
   resolvePermissions,
   type AuthSubject,

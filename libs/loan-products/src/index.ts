@@ -1,1 +1,2 @@
-export * from './lib/loan-products';
+export * from './domain/interest';
+export * from './domain/amortization';
