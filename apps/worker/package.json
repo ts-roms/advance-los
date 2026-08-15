@@ -75,6 +75,13 @@
             "buildTarget": "worker:build:production"
           }
         }
+      },
+      "typecheck": {
+        "executor": "nx:run-commands",
+        "options": {
+          "cwd": "apps\\worker",
+          "command": "tsc --noEmit -p tsconfig.app.json"
+        }
       }
     },
     "tags": [

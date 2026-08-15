@@ -11,7 +11,16 @@
       "tier:2",
       "platform:node",
       "scope:product"
-    ]
+    ],
+    "targets": {
+      "typecheck": {
+        "executor": "nx:run-commands",
+        "options": {
+          "cwd": "libs\\loan-products",
+          "command": "tsc --noEmit -p tsconfig.lib.json"
+        }
+      }
+    }
   },
   "dependencies": {}
 }

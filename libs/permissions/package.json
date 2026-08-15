@@ -11,7 +11,16 @@
       "tier:0",
       "platform:shared",
       "scope:foundation"
-    ]
+    ],
+    "targets": {
+      "typecheck": {
+        "executor": "nx:run-commands",
+        "options": {
+          "cwd": "libs\\permissions",
+          "command": "tsc --noEmit -p tsconfig.lib.json"
+        }
+      }
+    }
   },
   "dependencies": {}
 }

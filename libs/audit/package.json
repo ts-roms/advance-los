@@ -11,7 +11,16 @@
       "tier:1",
       "platform:node",
       "scope:platform"
-    ]
+    ],
+    "targets": {
+      "typecheck": {
+        "executor": "nx:run-commands",
+        "options": {
+          "cwd": "libs\\audit",
+          "command": "tsc --noEmit -p tsconfig.lib.json"
+        }
+      }
+    }
   },
   "dependencies": {}
 }

@@ -18,6 +18,15 @@
       "tier:0",
       "platform:web",
       "scope:design-system"
-    ]
+    ],
+    "targets": {
+      "typecheck": {
+        "executor": "nx:run-commands",
+        "options": {
+          "cwd": "libs\\ui",
+          "command": "tsc --noEmit -p tsconfig.lib.json"
+        }
+      }
+    }
   }
 }

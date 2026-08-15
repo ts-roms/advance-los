@@ -11,7 +11,16 @@
       "tier:2",
       "platform:node",
       "scope:customer"
-    ]
+    ],
+    "targets": {
+      "typecheck": {
+        "executor": "nx:run-commands",
+        "options": {
+          "cwd": "libs\\customer",
+          "command": "tsc --noEmit -p tsconfig.lib.json"
+        }
+      }
+    }
   },
   "dependencies": {}
 }
