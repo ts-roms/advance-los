@@ -29,7 +29,8 @@
     "infra:down": "docker compose -f infrastructure/docker/docker-compose.dev.yml down",
     "infra:logs": "docker compose -f infrastructure/docker/docker-compose.dev.yml logs -f",
     "db:fresh": "docker compose -f infrastructure/docker/docker-compose.dev.yml down -v && docker compose -f infrastructure/docker/docker-compose.dev.yml up -d postgres redis && node -e \"setTimeout(()=>{},4000)\" && pnpm db:migrate:deploy && pnpm db:seed",
-    "verify": "nx run-many -t lint typecheck test build"
+    "verify": "nx run-many -t lint typecheck test build",
+    "postinstall": "prisma generate"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

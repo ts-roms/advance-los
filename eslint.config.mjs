@@ -294,7 +294,17 @@ export default tseslint.config(
   // and left on everywhere else.
   // ---------------------------------------------------------------------------
   {
-    files: ['**/src/infrastructure/**/*.ts', '**/src/presentation/**/*.ts'],
+    // The application layer is included because use-case services are
+    // `@Injectable` and receive their collaborators by constructor injection.
+    // Rewriting one of those to `import type` erases the class at runtime, Nest
+    // emits `Object` for the parameter, and the container fails to resolve the
+    // dependency at boot. The layer holds no ORM or transport code, so nothing
+    // else is lost by exempting it.
+    files: [
+      '**/src/application/**/*.ts',
+      '**/src/infrastructure/**/*.ts',
+      '**/src/presentation/**/*.ts',
+    ],
     rules: {
       '@typescript-eslint/consistent-type-imports': 'off',
     },
