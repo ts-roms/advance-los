@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { LoanProductsModule } from '@los/loan-products';
 import { PaymentsModule } from '@los/payments';
 import { BookingService } from '../application/booking.service';
+import { PaymentPostingService } from '../application/payment-posting.service';
 import { LoansController } from './loans.controller';
 
 /**
@@ -13,7 +14,7 @@ import { LoansController } from './loans.controller';
 @Module({
   imports: [LoanProductsModule, PaymentsModule],
   controllers: [LoansController],
-  providers: [BookingService],
-  exports: [BookingService],
+  providers: [BookingService, PaymentPostingService],
+  exports: [BookingService, PaymentPostingService],
 })
 export class LoansModule {}

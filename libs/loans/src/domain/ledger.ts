@@ -297,3 +297,96 @@ export function allocatePayment(
 
   return { allocations, unapplied: remaining.isPositive() ? remaining : Money.zero(currency) };
 }
+
+/** What one instalment period still owes. */
+export interface PeriodDue {
+  scheduleEntryId: string;
+  periodNumber: number;
+  penalty: Money;
+  interest: Money;
+  principal: Money;
+}
+
+/** Charges raised against the account rather than against any one period. */
+export interface AccountCharges {
+  fees: Money;
+  penalties: Money;
+}
+
+export interface PeriodAllocation {
+  /** Null for the account-level charges, which belong to no period. */
+  scheduleEntryId: string | null;
+  periodNumber: number | null;
+  allocations: Allocation[];
+}
+
+export interface PeriodAllocationResult {
+  byPeriod: PeriodAllocation[];
+  unapplied: Money;
+}
+
+/**
+ * Splits a payment across instalment periods, oldest first.
+ *
+ * Two rules, in this order:
+ *
+ *   1. Account-level penalties and fees come off the top. They are not tied to a
+ *      period, and leaving them behind an arrear would let them compound while
+ *      the borrower believes they are paying down the loan.
+ *   2. Then period by period in schedule order, applying the waterfall *within*
+ *      each period before moving to the next.
+ *
+ * Settling the oldest instalment completely before touching the next is what
+ * makes arrears clear in a predictable order. The alternative — sweeping all
+ * interest across every period before any principal — would keep every period
+ * partially unpaid, so nothing would ever settle and delinquency ageing would
+ * have no oldest-unpaid period to measure from.
+ *
+ * `periods` must already be in schedule order; this function does not sort, so
+ * the caller's ordering is auditable at the call site.
+ */
+export function allocateAcrossPeriods(
+  payment: Money,
+  periods: readonly PeriodDue[],
+  charges: AccountCharges,
+): PeriodAllocationResult {
+  const currency = payment.currency;
+  let remaining = payment;
+  const byPeriod: PeriodAllocation[] = [];
+
+  const accountLevel = allocatePayment(remaining, [
+    { type: LedgerEntryType.PENALTY_PAYMENT, due: charges.penalties },
+    { type: LedgerEntryType.FEE_PAYMENT, due: charges.fees },
+  ]);
+
+  if (accountLevel.allocations.length > 0) {
+    byPeriod.push({
+      scheduleEntryId: null,
+      periodNumber: null,
+      allocations: accountLevel.allocations,
+    });
+  }
+  remaining = accountLevel.unapplied;
+
+  for (const period of periods) {
+    if (!remaining.isPositive()) break;
+
+    const result = allocatePayment(remaining, [
+      { type: LedgerEntryType.PENALTY_PAYMENT, due: period.penalty },
+      { type: LedgerEntryType.INTEREST_PAYMENT, due: period.interest },
+      { type: LedgerEntryType.PRINCIPAL_PAYMENT, due: period.principal },
+    ]);
+
+    if (result.allocations.length > 0) {
+      byPeriod.push({
+        scheduleEntryId: period.scheduleEntryId,
+        periodNumber: period.periodNumber,
+        allocations: result.allocations,
+      });
+    }
+
+    remaining = result.unapplied;
+  }
+
+  return { byPeriod, unapplied: remaining.isPositive() ? remaining : Money.zero(currency) };
+}

@@ -1,0 +1,78 @@
+/// Repayments received against a loan.
+///
+/// A payment is the *receipt* — the fact that money arrived. How it was applied
+/// is not stored here: the ledger entries it produced carry that, keyed by
+/// `sourceType = 'PAYMENT'` and `sourceId = payment.id`. Recording the split in
+/// both places would let the two disagree, and there would be no way to tell
+/// which one was right.
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+  INSTAPAY
+  PESONET
+  CHEQUE
+  SALARY_DEDUCTION
+  AUTO_DEBIT
+  OVER_THE_COUNTER
+
+  @@map("payment_method")
+}
+
+enum PaymentStatus {
+  POSTED
+  /// Undone by compensating ledger entries. The row stays, and so does every
+  /// entry it created — a bounced cheque is part of the account's history.
+  REVERSED
+
+  @@map("payment_status")
+}
+
+model Payment {
+  id            String      @id @default(uuid(7))
+  receiptNumber String      @unique
+  loanAccountId String
+  loanAccount   LoanAccount @relation(fields: [loanAccountId], references: [id], onDelete: Restrict)
+
+  status PaymentStatus @default(POSTED)
+  method PaymentMethod
+
+  amount   Decimal @db.Decimal(20, 4)
+  currency String  @db.Char(3)
+
+  /// Split across the buckets the waterfall reached.
+  appliedAmount Decimal @db.Decimal(20, 4)
+
+  /// Money received but owed to nothing — an overpayment, or a payment on a
+  /// loan already settled. Held rather than forced onto a bucket, because it is
+  /// the borrower's money until servicing decides where it goes.
+  unappliedAmount Decimal @db.Decimal(20, 4)
+
+  /// When the money was received in the business sense. Drives which periods
+  /// count as due; a payment made on Friday and posted on Monday is a Friday
+  /// payment.
+  receivedAt DateTime @db.Date
+  postedAt   DateTime @default(now())
+
+  /// The payer's reference — an OR number, a bank transaction id.
+  externalReference String?
+
+  /// Money movement is idempotent on this. A retried post returns the original
+  /// receipt instead of crediting the borrower twice.
+  idempotencyKey String @unique
+
+  reversedAt        DateTime?
+  reversalReason    String?
+  reversedByStaffId String?
+
+  postedByStaffId String?
+  correlationId   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([loanAccountId, receivedAt])
+  @@index([status, receivedAt])
+  @@index([externalReference])
+  @@map("payment")
+}

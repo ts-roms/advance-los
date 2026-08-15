@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   ConflictException,
   Inject,
@@ -89,7 +90,7 @@ export class BookingService {
 
     return this.prisma.transaction(async (tx) => {
       const rows = await tx.$queryRaw<{ nextval: bigint }[]>`
-        SELECT nextval('application_number_seq') AS nextval
+        SELECT nextval('contract_number_seq') AS nextval
       `;
       const sequence = rows[0]?.nextval;
       if (sequence === undefined) {
@@ -214,7 +215,7 @@ export class BookingService {
 
     return this.prisma.transaction(async (tx) => {
       const rows = await tx.$queryRaw<{ nextval: bigint }[]>`
-        SELECT nextval('application_number_seq') AS nextval
+        SELECT nextval('loan_number_seq') AS nextval
       `;
       const sequence = rows[0]?.nextval;
       if (sequence === undefined) {
@@ -451,7 +452,7 @@ export class BookingService {
         currentBalance: Money.zero(account.currency as never),
       });
 
-      await tx.ledgerEntry.create({
+      const posted = await tx.ledgerEntry.create({
         data: {
           loanAccountId,
           sequenceNumber: entry.sequenceNumber,
@@ -475,7 +476,10 @@ export class BookingService {
           status: 'ACTIVE',
           disbursedAt: now,
           principalBalance: entry.balanceAfter.toString(),
-          balancesAsOfEntryId: String(entry.sequenceNumber),
+          // The entry's id, not its sequence number: reconciliation replays the
+          // ledger up to this row, and a sequence number is only unique per
+          // account.
+          balancesAsOfEntryId: posted.id,
         },
       });
 
@@ -600,6 +604,5 @@ function contractTermsHash(contract: Record<string, unknown>): string {
     contract['currency'],
   ].join('|');
 
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  return require('node:crypto').createHash('sha256').update(canonical).digest('hex');
+  return createHash('sha256').update(canonical).digest('hex');
 }

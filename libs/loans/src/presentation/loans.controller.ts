@@ -12,12 +12,21 @@ import {
   Req,
 } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import {
+  IsIn,
+  IsISO8601,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 import { CurrentUser, RequirePermissions, type AuthenticatedRequest } from '@los/auth';
 import { PERMISSIONS } from '@los/permissions';
 import type { AuthSubject } from '@los/permissions';
 import { ApiErrorCode, PROCESS_COORDINATOR, type ProcessCoordinator } from '@los/shared';
 import { BookingService } from '../application/booking.service';
+import { PaymentPostingService } from '../application/payment-posting.service';
 
 export class SignContractDto {
   @IsString() @MinLength(2) @MaxLength(200) signatoryName!: string;
@@ -36,13 +45,57 @@ export class DisburseDto {
   @IsOptional() @IsString() @MaxLength(100) beneficiaryBank?: string;
 }
 
+export class PostPaymentDto {
+  /**
+   * A decimal string, not a number. A JSON number cannot hold 0.1 exactly, and
+   * a payment that arrives a fraction of a centavo short is a discrepancy no
+   * one can explain.
+   */
+  @IsString()
+  @Matches(/^\d{1,15}(\.\d{1,4})?$/, {
+    message: 'amount must be a positive decimal string with at most 4 decimal places.',
+  })
+  amount!: string;
+
+  @IsIn([
+    'CASH',
+    'BANK_TRANSFER',
+    'INSTAPAY',
+    'PESONET',
+    'CHEQUE',
+    'SALARY_DEDUCTION',
+    'AUTO_DEBIT',
+    'OVER_THE_COUNTER',
+  ])
+  method!: string;
+
+  /** The value date. Defaults to now; a back-dated payment states its own. */
+  @IsOptional() @IsISO8601() receivedAt?: string;
+
+  @IsOptional() @IsString() @MaxLength(100) externalReference?: string;
+}
+
 @ApiTags('Loans')
 @Controller({ version: '1' })
 export class LoansController {
   constructor(
     private readonly booking: BookingService,
+    private readonly payments: PaymentPostingService,
     @Inject(PROCESS_COORDINATOR) private readonly coordinator: ProcessCoordinator,
   ) {}
+
+  /** Shared by disbursement and payment posting: both move money. */
+  private requireIdempotencyKey(key: string | undefined): string {
+    if (!key || key.length < 8) {
+      // Refused rather than generated server-side: a key the server invents is
+      // different on every retry and therefore guarantees nothing.
+      throw new BadRequestException({
+        code: ApiErrorCode.IDEMPOTENCY_KEY_REQUIRED,
+        message: 'An Idempotency-Key header of at least 8 characters is required.',
+      });
+    }
+    return key;
+  }
 
   @Post('applications/:id/accept-offer')
   @RequirePermissions(PERMISSIONS.APPLICATION_UPDATE)
@@ -109,17 +162,8 @@ export class LoansController {
     @CurrentUser() staff: AuthSubject,
     @Req() request: AuthenticatedRequest,
   ) {
-    if (!idempotencyKey || idempotencyKey.length < 8) {
-      // Refused rather than generated server-side: a key the server invents is
-      // different on every retry and therefore guarantees nothing.
-      throw new BadRequestException({
-        code: ApiErrorCode.IDEMPOTENCY_KEY_REQUIRED,
-        message: 'An Idempotency-Key header of at least 8 characters is required.',
-      });
-    }
-
     return this.booking.disburse(id, {
-      idempotencyKey,
+      idempotencyKey: this.requireIdempotencyKey(idempotencyKey),
       method: body.method,
       beneficiaryName: body.beneficiaryName,
       beneficiaryAccountNumber: body.beneficiaryAccountNumber,
@@ -127,6 +171,46 @@ export class LoansController {
       staffId: staff.staffId,
       correlationId: request.correlationId ?? null,
     });
+  }
+
+  @Post('loans/:id/payments')
+  @RequirePermissions(PERMISSIONS.PAYMENT_POST)
+  @HttpCode(HttpStatus.CREATED)
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description:
+      'Required. A retry returns the original receipt rather than crediting the borrower twice.',
+  })
+  @ApiOperation({
+    summary: 'Post a repayment.',
+    description:
+      'Applied oldest period first, penalties then interest then principal within each period. ' +
+      'Anything left over is held as unapplied rather than forced onto a bucket.',
+  })
+  async postPayment(
+    @Param('id') id: string,
+    @Body() body: PostPaymentDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @CurrentUser() staff: AuthSubject,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.payments.post(id, {
+      idempotencyKey: this.requireIdempotencyKey(idempotencyKey),
+      amount: body.amount,
+      method: body.method,
+      receivedAt: body.receivedAt ? new Date(body.receivedAt) : null,
+      externalReference: body.externalReference ?? null,
+      staffId: staff.staffId,
+      correlationId: request.correlationId ?? null,
+    });
+  }
+
+  @Get('loans/:id/payments')
+  @RequirePermissions(PERMISSIONS.PAYMENT_READ)
+  @ApiOperation({ summary: 'Receipts posted against this loan.' })
+  async listPayments(@Param('id') id: string) {
+    return this.payments.list(id);
   }
 
   @Get('loans/:id')

@@ -4,10 +4,12 @@ import {
   ENTRY_DIRECTION,
   LedgerEntryType,
   LedgerError,
+  allocateAcrossPeriods,
   allocatePayment,
   deriveBalances,
   prepareEntry,
   type LedgerLine,
+  type PeriodDue,
 } from './ledger';
 
 const PHP = 'PHP' as const;
@@ -302,5 +304,126 @@ describe('payment allocation', () => {
     const result = allocatePayment(Money.zero(PHP), buckets);
     expect(result.allocations).toEqual([]);
     expect(result.unapplied.isZero()).toBe(true);
+  });
+});
+
+describe('allocation across periods', () => {
+  const period = (n: number, interest: string, principal: string, penalty = '0'): PeriodDue => ({
+    scheduleEntryId: `sch-${n}`,
+    periodNumber: n,
+    penalty: money(penalty),
+    interest: money(interest),
+    principal: money(principal),
+  });
+
+  // Two instalments in arrears, plus one not yet due.
+  const periods = [
+    period(1, '900', '4600.8', '150'),
+    period(2, '830.99', '4669.81'),
+    period(3, '760.94', '4739.86'),
+  ];
+
+  const noCharges = { fees: Money.zero(PHP), penalties: Money.zero(PHP) };
+
+  /** Flattens to [period, type, amount] triples for readable assertions. */
+  const flatten = (result: ReturnType<typeof allocateAcrossPeriods>) =>
+    result.byPeriod.flatMap((p) =>
+      p.allocations.map((a) => [p.periodNumber, a.type, a.applied.toString()]),
+    );
+
+  it('settles the oldest period completely before touching the next', () => {
+    // Exactly period 1: 150 penalty + 900 interest + 4600.80 principal.
+    const result = allocateAcrossPeriods(money('5650.8'), periods, noCharges);
+    expect(flatten(result)).toEqual([
+      [1, 'PENALTY_PAYMENT', '150.0000'],
+      [1, 'INTEREST_PAYMENT', '900.0000'],
+      [1, 'PRINCIPAL_PAYMENT', '4600.8000'],
+    ]);
+    expect(result.unapplied.isZero()).toBe(true);
+  });
+
+  it('carries the surplus into the next period', () => {
+    const result = allocateAcrossPeriods(money('6500'), periods, noCharges);
+    expect(flatten(result)).toEqual([
+      [1, 'PENALTY_PAYMENT', '150.0000'],
+      [1, 'INTEREST_PAYMENT', '900.0000'],
+      [1, 'PRINCIPAL_PAYMENT', '4600.8000'],
+      // 849.20 of period 2's 830.99 interest, then the rest to its principal.
+      [2, 'INTEREST_PAYMENT', '830.9900'],
+      [2, 'PRINCIPAL_PAYMENT', '18.2100'],
+    ]);
+  });
+
+  it('leaves a part-paid period part-paid rather than spreading thin', () => {
+    // The failure this guards against: sweeping interest across every period
+    // first, which leaves all three unsettled and gives ageing no oldest
+    // unpaid period to measure from.
+    const result = allocateAcrossPeriods(money('1200'), periods, noCharges);
+    expect(flatten(result)).toEqual([
+      [1, 'PENALTY_PAYMENT', '150.0000'],
+      [1, 'INTEREST_PAYMENT', '900.0000'],
+      [1, 'PRINCIPAL_PAYMENT', '150.0000'],
+    ]);
+  });
+
+  it('takes account-level penalties and fees off the top', () => {
+    const result = allocateAcrossPeriods(money('2000'), periods, {
+      penalties: money('300'),
+      fees: money('500'),
+    });
+    expect(flatten(result)).toEqual([
+      [null, 'PENALTY_PAYMENT', '300.0000'],
+      [null, 'FEE_PAYMENT', '500.0000'],
+      [1, 'PENALTY_PAYMENT', '150.0000'],
+      [1, 'INTEREST_PAYMENT', '900.0000'],
+      [1, 'PRINCIPAL_PAYMENT', '150.0000'],
+    ]);
+  });
+
+  it('returns the surplus when the whole loan is settled', () => {
+    const result = allocateAcrossPeriods(money('20000'), periods, noCharges);
+    const totalDue = sumMoney(
+      periods.flatMap((p) => [p.penalty, p.interest, p.principal]),
+      PHP,
+    );
+    const applied = sumMoney(
+      result.byPeriod.flatMap((p) => p.allocations.map((a) => a.applied)),
+      PHP,
+    );
+    expect(applied.equals(totalDue)).toBe(true);
+    expect(result.unapplied.toString()).toBe(money('20000').minus(totalDue).toString());
+  });
+
+  it('never loses a centavo across periods', () => {
+    for (const amount of ['0.01', '149.99', '1050.5', '5650.8', '5650.81', '11234.56', '19999.99']) {
+      const payment = money(amount);
+      const result = allocateAcrossPeriods(payment, periods, {
+        penalties: money('300'),
+        fees: money('500'),
+      });
+      const applied = sumMoney(
+        result.byPeriod.flatMap((p) => p.allocations.map((a) => a.applied)),
+        PHP,
+      );
+      expect(applied.plus(result.unapplied).equals(payment), `lost money on ${amount}`).toBe(true);
+    }
+  });
+
+  it('holds the whole payment when nothing is owed', () => {
+    const result = allocateAcrossPeriods(money('5000'), [], noCharges);
+    expect(result.byPeriod).toEqual([]);
+    expect(result.unapplied.toString()).toBe('5000.0000');
+  });
+
+  it('skips a fully paid period without consuming the payment', () => {
+    const result = allocateAcrossPeriods(
+      money('1000'),
+      [period(1, '0', '0'), period(2, '830.99', '4669.81')],
+      noCharges,
+    );
+    expect(flatten(result)).toEqual([
+      [2, 'INTEREST_PAYMENT', '830.9900'],
+      [2, 'PRINCIPAL_PAYMENT', '169.0100'],
+    ]);
   });
 });
