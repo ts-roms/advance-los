@@ -19,6 +19,7 @@ pinned `LoanProductVersion` what it requires, and the product decides.
 | [0005](adr-0005-immutability-and-audit.md)                        | Audit and decision tables are append-only in the database, not by convention |
 | [0006](adr-0006-ai-is-advisory.md)                                | Models recommend; deterministic policy decides                             |
 | [0007](adr-0007-web-apps-are-clients.md)                          | Next.js applications are pure API clients with no server-side domain access |
+| [0008](adr-0008-the-ledger-is-the-authority.md)                   | The ledger is the authority; balances are derived, never stored as truth    |
 
 ## The three tag systems
 
