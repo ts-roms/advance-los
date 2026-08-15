@@ -1,10 +1,50 @@
-import { Module } from '@nestjs/common';
-import { AppController } from './app.controller';
-import { AppService } from './app.service';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { TerminusModule } from '@nestjs/terminus';
+import { DatabaseModule } from '@los/database';
+import { PermissionsGuard } from '@los/auth';
+import { LoanProductsModule } from '@los/loan-products';
+import { validateEnvironment } from '../config/environment';
+import { CorrelationIdMiddleware } from '../common/correlation-id.middleware';
+import { HealthController } from './health.controller';
 
 @Module({
-  imports: [],
-  controllers: [AppController],
-  providers: [AppService],
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      // The same Zod schema that gates startup also normalises the values, so
+      // `ConfigService.get('AUTH_SESSION_TTL_SECONDS')` returns a number rather
+      // than the string the environment actually held.
+      validate: validateEnvironment,
+      cache: true,
+    }),
+
+    ThrottlerModule.forRoot([
+      { name: 'default', ttl: 60_000, limit: 300 },
+    ]),
+
+    TerminusModule,
+    DatabaseModule,
+    LoanProductsModule,
+  ],
+  controllers: [HealthController],
+  providers: [
+    // Rate limiting first: an unauthenticated flood should be rejected before
+    // it reaches session lookup, which costs a database round trip.
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // Registered globally so authorisation is deny-by-default. A controller
+    // added without decorators is protected; exposure requires an explicit
+    // @Public(). The reverse arrangement means one forgotten decorator
+    // publishes customer data.
+    { provide: APP_GUARD, useClass: PermissionsGuard },
+  ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    // '{*path}' is the path-to-regexp v8 spelling of a catch-all; the bare '*'
+    // that older Nest examples use is auto-converted with a deprecation warning.
+    consumer.apply(CorrelationIdMiddleware).forRoutes('{*path}');
+  }
+}

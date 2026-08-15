@@ -33,6 +33,9 @@ overrides:
 
   # Exactly one copy of the framework and the renderer, workspace-wide.
   #
+  # See also `dedupePeerDependents` below, which addresses the same failure mode
+  # for packages that resolve to one version but several peer variants.
+  #
   # The Nx application generator writes its own `next` range into each app's
   # package.json. When that range drifts from the root's, pnpm installs both, the
   # app compiles against one copy while shared chunks come from the other, and
@@ -58,3 +61,14 @@ allowBuilds:
   '@swc/core': true # decorator-aware transform for Nest + Vitest
   sharp: true # Next.js image optimization
   '@nestjs/core': false
+
+# Collapse packages that resolve to a single version but several peer-dependency
+# variants into one physical copy.
+#
+# Without this, adding `class-validator` caused pnpm to materialise a second
+# @nestjs/common@11.1.29 — same version, different peer set — and TypeScript
+# reported `INestApplication is not assignable to INestApplication`, which is as
+# confusing an error as it sounds. At runtime the same split breaks `instanceof`
+# checks and dependency injection tokens, since a Symbol from one copy does not
+# equal the identically-named Symbol from the other.
+dedupePeerDependents: true
