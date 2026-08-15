@@ -27,10 +27,14 @@ describe('role catalogue: segregation of duties', () => {
     expect(officer?.permissions).not.toContain(PERMISSIONS.APPROVAL_ACT);
   });
 
-  it('does not let a credit analyst approve what it assessed', () => {
+  it('lets an analyst hold both assess and approve — the control is per file', () => {
+    // The separation is not role-shaped: the approval matrix caps an analyst at
+    // the smallest tier, and canApproveApplication refuses anyone the file they
+    // themselves assessed. Denying approval.act entirely would leave tier-1
+    // files approvable by nobody the matrix names.
     const analyst = getRoleDefinition(ROLES.CREDIT_ANALYST);
     expect(analyst?.permissions).toContain(PERMISSIONS.CREDIT_ASSESS);
-    expect(analyst?.permissions).not.toContain(PERMISSIONS.APPROVAL_ACT);
+    expect(analyst?.permissions).toContain(PERMISSIONS.APPROVAL_ACT);
   });
 
   it('does not let a credit manager perform the assessment it approves', () => {

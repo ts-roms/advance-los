@@ -189,11 +189,10 @@ const P = PERMISSIONS;
  *
  * - A **Loan Officer** originates but cannot decide or approve. Origination and
  *   credit judgement are different jobs.
- * - A **Credit Analyst** assesses and may decide, but cannot approve. Assessing
- *   your own file and then approving it is precisely the control being
- *   prevented.
- * - A **Credit Manager** approves but cannot assess. Same rule from the other
- *   side.
+ * - A **Credit Analyst** assesses, decides, and holds the smallest approval
+ *   tier — but the ABAC rule refuses anyone the file they themselves assessed,
+ *   so one person can never take a file from assessment to approval.
+ * - A **Credit Manager** approves but cannot assess. Same control, role-shaped.
  * - A **Finance Officer** releases funds but has no say in the credit decision,
  *   so no single person can both approve a loan and pay it out.
  * - An **Auditor** reads everything and changes nothing.
@@ -249,7 +248,15 @@ export const ROLE_DEFINITIONS: readonly RoleDefinition[] = [
   {
     code: ROLES.CREDIT_ANALYST,
     name: 'Credit Analyst',
-    description: 'Assesses affordability and records decisions. Cannot approve.',
+    // Analysts hold approval authority for the smallest tier (the approval
+    // matrix caps them at 500,000). The segregation-of-duties control is not
+    // "analysts never approve" — it is that *no one approves a file they
+    // assessed*, which the ABAC maker-checker rule enforces per application.
+    // The earlier shape (no approval.act at all) contradicted the seeded
+    // matrix, whose tier 1 names CREDIT_ANALYST as the approving role: tier-1
+    // files would have been approvable by nobody the matrix intended.
+    description:
+      'Assesses affordability and approves within the smallest authority tier. Never approves a file they assessed.',
     isSystem: true,
     permissions: [
       P.CUSTOMER_READ, P.CUSTOMER_READ_SENSITIVE,
@@ -257,6 +264,7 @@ export const ROLE_DEFINITIONS: readonly RoleDefinition[] = [
       P.DOCUMENT_READ, P.DOCUMENT_VERIFY, P.DOCUMENT_REJECT, P.DOCUMENT_DOWNLOAD,
       P.KYC_READ,
       P.CREDIT_READ, P.CREDIT_ASSESS, P.CREDIT_DECIDE, P.CREDIT_BUREAU_INQUIRE,
+      P.APPROVAL_READ, P.APPROVAL_ACT,
       P.COLLATERAL_READ, P.COLLATERAL_VALUE,
       P.PRODUCT_READ, P.REPORT_READ,
     ],

@@ -462,6 +462,8 @@ importers:
 
   libs/auth: {}
 
+  libs/credit: {}
+
   libs/customer: {}
 
   libs/database: {}

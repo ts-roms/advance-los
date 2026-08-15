@@ -1,10 +1,37 @@
 import { Body, ConflictException, Controller, Get, NotFoundException, Param, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsDateString, IsEmail, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { HttpCode, HttpStatus } from '@nestjs/common';
 import { CurrentUser, RequirePermissions } from '@los/auth';
 import { PERMISSIONS, type AuthSubject } from '@los/permissions';
 import { ApiErrorCode } from '@los/shared';
 import { PrismaCustomerRepository } from '../infrastructure/prisma-customer.repository';
+
+const DECIMAL = /^\d{1,15}(\.\d{1,4})?$/;
+
+export class AddEmploymentDto {
+  @IsString() @MinLength(1) @MaxLength(200) employerName!: string;
+  @IsOptional() @IsString() @MaxLength(100) position?: string;
+  @IsIn(['REGULAR', 'PROBATIONARY', 'CONTRACTUAL', 'PROJECT_BASED', 'PART_TIME', 'SELF_EMPLOYED', 'BUSINESS_OWNER', 'FREELANCE', 'OVERSEAS_WORKER'])
+  employmentType!: string;
+  @IsDateString() startDate!: string;
+  @IsString() @Matches(DECIMAL) monthlyBasicSalary!: string;
+  @IsString() @Matches(DECIMAL) statutoryDeductions!: string;
+}
+
+export class AddLiabilityDto {
+  @IsIn(['CREDIT_CARD', 'PERSONAL_LOAN', 'SALARY_LOAN', 'HOUSING_LOAN', 'AUTO_LOAN', 'MOTORCYCLE_LOAN', 'APPLIANCE_LOAN', 'BUSINESS_LOAN', 'COOPERATIVE_LOAN', 'INFORMAL_LOAN', 'OTHER'])
+  type!: string;
+  @IsString() @MinLength(1) @MaxLength(200) creditorName!: string;
+  @IsString() @Matches(DECIMAL) outstandingBalance!: string;
+  @IsString() @Matches(DECIMAL) monthlyPayment!: string;
+}
+
+export class VerifyKycDto {
+  @IsIn(['LOW', 'MEDIUM', 'HIGH'])
+  riskRating!: string;
+  @IsOptional() @IsString() @MaxLength(1000) note?: string;
+}
 
 export class CreateCustomerDto {
   @IsString() @MinLength(1) @MaxLength(100) firstName!: string;
@@ -86,6 +113,86 @@ export class CustomersController {
       });
     }
     return this.present(customer);
+  }
+
+  @Post(':id/employments')
+  @RequirePermissions(PERMISSIONS.CUSTOMER_UPDATE)
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Record current employment and its declared salary.' })
+  async addEmployment(@Param('id') id: string, @Body() body: AddEmploymentDto) {
+    await this.requireCustomer(id);
+    await this.customers.addEmployment(id, {
+      employerName: body.employerName,
+      position: body.position ?? null,
+      employmentType: body.employmentType,
+      startDate: new Date(body.startDate),
+      monthlyBasicSalary: body.monthlyBasicSalary,
+      statutoryDeductions: body.statutoryDeductions,
+    });
+    return { recorded: true };
+  }
+
+  @Post(':id/liabilities')
+  @RequirePermissions(PERMISSIONS.CUSTOMER_UPDATE)
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Record a declared existing obligation.' })
+  async addLiability(@Param('id') id: string, @Body() body: AddLiabilityDto) {
+    await this.requireCustomer(id);
+    await this.customers.addLiability(id, body);
+    return { recorded: true };
+  }
+
+  @Post(':id/incomes/verify')
+  @RequirePermissions(PERMISSIONS.DOCUMENT_VERIFY)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Mark the customer’s declared income as verified.',
+    description:
+      'Interim bulk action gated on document.verify: real verification is per source, ' +
+      'against specific documents, once that review surface exists. Unverified income ' +
+      'counts for nothing in affordability, so this is the step that makes an ' +
+      'assessment possible.',
+  })
+  async verifyIncomes(@Param('id') id: string) {
+    await this.requireCustomer(id);
+    const verified = await this.customers.verifyIncomes(id);
+    return { verified };
+  }
+
+  @Post(':id/kyc/verify')
+  @RequirePermissions(PERMISSIONS.KYC_APPROVE)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Record completed KYC verification.',
+    description:
+      'Creates the KYC case (the authoritative, append-only history) and updates the ' +
+      'denormalised customer status in one transaction. Verification expires after one ' +
+      'year. Credit assessment refuses to run without it.',
+  })
+  async verifyKyc(
+    @Param('id') id: string,
+    @Body() body: VerifyKycDto,
+    @CurrentUser() staff: AuthSubject,
+  ) {
+    await this.requireCustomer(id);
+    await this.customers.verifyKyc({
+      customerId: id,
+      reviewedByStaffId: staff.staffId,
+      riskRating: body.riskRating,
+      note: body.note ?? null,
+    });
+    return { kycStatus: 'VERIFIED' };
+  }
+
+  private async requireCustomer(id: string) {
+    const customer = await this.customers.findById(id);
+    if (!customer) {
+      throw new NotFoundException({
+        code: ApiErrorCode.CUSTOMER_NOT_FOUND,
+        message: 'Customer not found.',
+      });
+    }
+    return customer;
   }
 
   /**

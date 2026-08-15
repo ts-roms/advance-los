@@ -52,9 +52,9 @@ describe('PermissionsGuard', () => {
   });
 
   it('rejects a caller lacking the required permission with 403', () => {
-    // An analyst may assess but may not approve.
+    // An analyst assesses and approves small tickets, but never releases funds.
     const guard = new PermissionsGuard(
-      reflectorReturning({ [REQUIRED_PERMISSIONS_KEY]: [PERMISSIONS.APPROVAL_ACT] }),
+      reflectorReturning({ [REQUIRED_PERMISSIONS_KEY]: [PERMISSIONS.DISBURSEMENT_RELEASE] }),
     );
     expect(() => guard.canActivate(contextWith({ authSubject: analyst }))).toThrow(
       ForbiddenException,
@@ -64,7 +64,7 @@ describe('PermissionsGuard', () => {
   it('requires every listed permission, not merely one', () => {
     const guard = new PermissionsGuard(
       reflectorReturning({
-        [REQUIRED_PERMISSIONS_KEY]: [PERMISSIONS.CREDIT_ASSESS, PERMISSIONS.APPROVAL_ACT],
+        [REQUIRED_PERMISSIONS_KEY]: [PERMISSIONS.CREDIT_ASSESS, PERMISSIONS.DISBURSEMENT_RELEASE],
       }),
     );
     expect(() => guard.canActivate(contextWith({ authSubject: analyst }))).toThrow(
@@ -85,14 +85,14 @@ describe('PermissionsGuard', () => {
     // Enumerating the permission model to an unauthorised caller only helps
     // someone mapping the system.
     const guard = new PermissionsGuard(
-      reflectorReturning({ [REQUIRED_PERMISSIONS_KEY]: [PERMISSIONS.APPROVAL_ACT] }),
+      reflectorReturning({ [REQUIRED_PERMISSIONS_KEY]: [PERMISSIONS.DISBURSEMENT_RELEASE] }),
     );
     try {
       guard.canActivate(contextWith({ authSubject: analyst }));
       expect.unreachable('should have thrown');
     } catch (error) {
       expect(JSON.stringify((error as ForbiddenException).getResponse())).not.toContain(
-        PERMISSIONS.APPROVAL_ACT,
+        PERMISSIONS.DISBURSEMENT_RELEASE,
       );
     }
   });

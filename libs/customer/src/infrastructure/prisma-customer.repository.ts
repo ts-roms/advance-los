@@ -102,6 +102,119 @@ export class PrismaCustomerRepository {
     return customers.map((customer) => this.toRecord(customer));
   }
 
+  /**
+   * Records a completed KYC verification.
+   *
+   * Creates the KycCase (the authoritative history) and updates the customer's
+   * denormalised kycStatus in one transaction — the two views must never
+   * disagree. Verification expires after a year, which drives the refresh queue.
+   */
+  async verifyKyc(input: {
+    customerId: string;
+    reviewedByStaffId: string;
+    riskRating: string;
+    note?: string | null;
+  }): Promise<void> {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime());
+    expiresAt.setUTCFullYear(expiresAt.getUTCFullYear() + 1);
+
+    await this.prisma.transaction(async (tx) => {
+      await tx.kycCase.create({
+        data: {
+          customerId: input.customerId,
+          status: 'VERIFIED',
+          riskRating: input.riskRating as never,
+          caseType: 'ONBOARDING',
+          reviewedByStaffId: input.reviewedByStaffId,
+          reviewedAt: now,
+          reviewNote: input.note ?? null,
+          verifiedAt: now,
+          expiresAt,
+        },
+      });
+
+      await tx.customer.update({
+        where: { id: input.customerId },
+        data: { kycStatus: 'VERIFIED', kycVerifiedAt: now, status: 'ACTIVE' },
+      });
+    });
+  }
+
+  async addEmployment(customerId: string, input: {
+    employerName: string;
+    position: string | null;
+    employmentType: string;
+    startDate: Date;
+    monthlyBasicSalary: string;
+    statutoryDeductions: string;
+  }): Promise<void> {
+    await this.prisma.transaction(async (tx) => {
+      const employment = await tx.employment.create({
+        data: {
+          customerId,
+          employerName: input.employerName,
+          position: input.position,
+          employmentType: input.employmentType as never,
+          startDate: input.startDate,
+          isCurrent: true,
+        },
+      });
+
+      // The declared salary is captured as an income source tied to the
+      // employment; verification is a separate act by a reviewer against the
+      // payslips.
+      await tx.incomeSource.create({
+        data: {
+          customerId,
+          employmentId: employment.id,
+          type: 'BASIC_SALARY',
+          frequency: 'MONTHLY',
+          grossAmount: input.monthlyBasicSalary,
+          deductionsAmount: input.statutoryDeductions,
+          currency: 'PHP',
+          isVerified: false,
+        },
+      });
+    });
+  }
+
+  /**
+   * Marks a customer's income sources verified.
+   *
+   * A deliberate shortcut for now: real verification is per-source, by a
+   * reviewer, against specific documents. This staff-gated bulk action exists
+   * so assessment has verified income to read before that review UI is built —
+   * the audit trail still shows who verified and when.
+   */
+  async verifyIncomes(customerId: string): Promise<number> {
+    const result = await this.prisma.incomeSource.updateMany({
+      where: { customerId, deletedAt: null, isVerified: false },
+      data: { isVerified: true, verifiedAt: new Date(), verificationSource: 'STAFF_REVIEW' },
+    });
+    return result.count;
+  }
+
+  async addLiability(customerId: string, input: {
+    type: string;
+    creditorName: string;
+    outstandingBalance: string;
+    monthlyPayment: string;
+  }): Promise<void> {
+    await this.prisma.liability.create({
+      data: {
+        customerId,
+        type: input.type as never,
+        creditorName: input.creditorName,
+        outstandingBalance: input.outstandingBalance,
+        monthlyPayment: input.monthlyPayment,
+        currency: 'PHP',
+        isDeclaredByCustomer: true,
+        isIncludedInDti: true,
+      },
+    });
+  }
+
   private toRecord(customer: unknown): CustomerRecord {
     const row = customer as {
       id: string;

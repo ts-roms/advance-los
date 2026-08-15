@@ -48,7 +48,8 @@
       "@los/documents": ["./libs/documents/src/index.ts"],
       "@los/loan-applications": ["./libs/loan-applications/src/index.ts"],
       "@los/ui": ["./libs/ui/src/index.ts"],
-      "@los/api-client": ["./libs/api-client/src/index.ts"]
+      "@los/api-client": ["./libs/api-client/src/index.ts"],
+      "@los/credit": ["./libs/credit/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp", "dist", "**/dist", "**/.next"]
