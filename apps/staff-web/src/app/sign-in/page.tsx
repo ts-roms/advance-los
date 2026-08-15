@@ -16,7 +16,7 @@ export default function SignInPage() {
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    signIn.mutate({ email, password }, { onSuccess: () => router.push('/applications/new') });
+    signIn.mutate({ email, password }, { onSuccess: () => router.push('/queue') });
   }
 
   return (

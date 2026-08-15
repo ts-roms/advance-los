@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "staff-web",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["nx", "dev", "staff-web"],
+      "port": 3001
+    }
+  ]
+}

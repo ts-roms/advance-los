@@ -491,6 +491,10 @@ importers:
 
   libs/loan-products: {}
 
+  libs/loans: {}
+
+  libs/payments: {}
+
   libs/permissions: {}
 
   libs/rules: {}

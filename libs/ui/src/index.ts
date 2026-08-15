@@ -5,6 +5,8 @@ export * from './lib/utils/cn';
 export * from './lib/components/button';
 export * from './lib/components/card';
 export * from './lib/components/input';
+export * from './lib/components/select';
+export * from './lib/components/table';
 export * from './lib/components/feedback';
 
 // Domain components

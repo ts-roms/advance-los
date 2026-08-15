@@ -123,6 +123,136 @@ export interface ApplicationResponse {
   };
 }
 
+export interface PageResponse<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface QueueRowResponse {
+  id: string;
+  applicationNumber: string;
+  status: ApplicationStatus;
+  productCode: string;
+  productName: string;
+  applicantName: string | null;
+  requestedAmount: string;
+  requestedTermMonths: number;
+  currency: string;
+  branchId: string | null;
+  assignedToStaffId: string | null;
+  assignedToName: string | null;
+  createdAt: string;
+  submittedAt: string | null;
+}
+
+export interface QueueFilters {
+  status?: string;
+  productCode?: string;
+  assignment?: string;
+  q?: string;
+  page?: number;
+  pageSize?: number;
+  sort?: 'oldest' | 'newest';
+}
+
+export interface LoanSummaryResponse {
+  id: string;
+  loanNumber: string;
+  status: string;
+  borrowerName: string;
+  principal: string;
+  principalBalance: string;
+  instalment: string;
+  currency: string;
+  daysPastDue: number;
+  maturityDate: string | null;
+}
+
+export interface LedgerRowResponse {
+  sequenceNumber: number;
+  type: string;
+  direction: 'DEBIT' | 'CREDIT';
+  amount: string;
+  balanceAfter: string;
+  effectiveDate: string;
+  description: string | null;
+}
+
+export interface LoanAccountResponse {
+  id: string;
+  loanNumber: string;
+  status: string;
+  principal: string;
+  instalment: string;
+  termMonths: number;
+  currency: string;
+  principalBalance: string;
+  firstDueDate: string | null;
+  maturityDate: string | null;
+  schedule: {
+    periodNumber: number;
+    dueDate: string;
+    instalment: string;
+    principal: string;
+    interest: string;
+    closingBalance: string;
+    isSettled: boolean;
+  }[];
+  ledger: LedgerRowResponse[];
+}
+
+export interface ContractResponse {
+  id: string;
+  contractNumber: string;
+  status: string;
+  principal: string;
+  annualRate: string;
+  effectiveAnnualRate: string;
+  termMonths: number;
+  instalment: string;
+  totalRepayable: string;
+  currency: string;
+  expiresAt: string | null;
+}
+
+export interface DisbursementResponse {
+  id: string;
+  status: string;
+  grossAmount: string;
+  deductions: string;
+  netAmount: string;
+  currency: string;
+  providerReference: string | null;
+  failureReason: string | null;
+  replayed: boolean;
+}
+
+export interface PaymentResponse {
+  id: string;
+  receiptNumber: string;
+  status: string;
+  method: string;
+  amount: string;
+  appliedAmount: string;
+  unappliedAmount: string;
+  currency: string;
+  receivedAt: string;
+  externalReference: string | null;
+  replayed: boolean;
+  allocations?: { periodNumber: number | null; type: string; amount: string }[];
+  balances?: {
+    principal: string;
+    interest: string;
+    fees: string;
+    penalties: string;
+    totalOutstanding: string;
+  };
+  loanStatus?: string;
+}
+
 export interface CustomerResponse {
   id: string;
   customerNumber: string;

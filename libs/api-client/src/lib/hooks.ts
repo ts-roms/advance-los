@@ -5,7 +5,15 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tan
 import { ApiClient, ApiError, type RequestError } from './client';
 import type {
   ApplicationResponse,
+  ContractResponse,
   CustomerResponse,
+  DisbursementResponse,
+  LoanAccountResponse,
+  LoanSummaryResponse,
+  PageResponse,
+  PaymentResponse,
+  QueueFilters,
+  QueueRowResponse,
   ProductSummaryResponse,
   ProductTermsResponse,
   QuoteResponse,
@@ -49,6 +57,10 @@ export const queryKeys = {
   quote: (code: string, amount: string, term: number) => ['quote', code, amount, term] as const,
   application: (id: string) => ['applications', id] as const,
   customerSearch: (term: string) => ['customers', 'search', term] as const,
+  queue: (query: string) => ['queue', query] as const,
+  loans: (query: string) => ['loans', query] as const,
+  loan: (id: string) => ['loans', 'detail', id] as const,
+  loanPayments: (id: string) => ['loans', 'detail', id, 'payments'] as const,
 };
 
 export function useSession(): UseQueryResult<SessionResponse, RequestError> {
@@ -203,6 +215,157 @@ export function useSubmitApplication(applicationId: string) {
       // Submission changes status, editability and readiness together, so the
       // whole application is refetched rather than patched field by field.
       void queryClient.invalidateQueries({ queryKey: queryKeys.application(applicationId) });
+    },
+  });
+}
+
+/** Drops empty filters so the key and the URL both stay stable. */
+function toQueryString(filters: Record<string, string | number | undefined>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value === undefined || value === '') continue;
+    params.set(key, String(value));
+  }
+  const query = params.toString();
+  return query ? `?${query}` : '';
+}
+
+export function useApplicationQueue(
+  filters: QueueFilters,
+): UseQueryResult<PageResponse<QueueRowResponse>, RequestError> {
+  const client = useApiClient();
+  const query = toQueryString({ ...filters });
+
+  return useQuery({
+    queryKey: queryKeys.queue(query),
+    queryFn: () => client.get<PageResponse<QueueRowResponse>>(`/api/v1/applications${query}`),
+    // A work queue is shared: another officer picking up a file should show up
+    // without a manual refresh, but not so eagerly that the table flickers
+    // while someone is reading it.
+    staleTime: 15_000,
+    // Keeps the previous page on screen while the next loads, so paging and
+    // filtering do not blank the table.
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useLoanList(
+  filters: { status?: string; q?: string; page?: number; pageSize?: number },
+): UseQueryResult<PageResponse<LoanSummaryResponse>, RequestError> {
+  const client = useApiClient();
+  const query = toQueryString({ ...filters });
+
+  return useQuery({
+    queryKey: queryKeys.loans(query),
+    queryFn: () => client.get<PageResponse<LoanSummaryResponse>>(`/api/v1/loans${query}`),
+    staleTime: 15_000,
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useLoanAccount(id: string | null): UseQueryResult<LoanAccountResponse, RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.loan(id ?? ''),
+    queryFn: () => client.get<LoanAccountResponse>(`/api/v1/loans/${id}`),
+    enabled: Boolean(id),
+  });
+}
+
+export function useLoanPayments(id: string | null): UseQueryResult<PaymentResponse[], RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.loanPayments(id ?? ''),
+    queryFn: () => client.get<PaymentResponse[]>(`/api/v1/loans/${id}/payments`),
+    enabled: Boolean(id),
+  });
+}
+
+export function useAcceptOffer(applicationId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+
+  return useMutation<ContractResponse, RequestError, void>({
+    mutationFn: () => client.post<ContractResponse>(`/api/v1/applications/${applicationId}/accept-offer`),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.application(applicationId) });
+      void queryClient.invalidateQueries({ queryKey: ['queue'] });
+    },
+  });
+}
+
+export function useSignContract(applicationId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+
+  return useMutation<{ id: string; loanNumber: string }, RequestError, { signatoryName: string }>({
+    mutationFn: (input) =>
+      client.post<{ id: string; loanNumber: string }>(
+        `/api/v1/applications/${applicationId}/sign-contract`,
+        input,
+      ),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.application(applicationId) });
+      void queryClient.invalidateQueries({ queryKey: ['queue'] });
+      void queryClient.invalidateQueries({ queryKey: ['loans'] });
+    },
+  });
+}
+
+export interface DisburseInput {
+  method: string;
+  beneficiaryName: string;
+  beneficiaryAccountNumber: string;
+  beneficiaryBank?: string;
+  /**
+   * Supplied by the caller, not generated here.
+   *
+   * A key minted inside the mutation would be new on every React retry, which
+   * is precisely when idempotency has to hold. The screen mints one per
+   * *attempt the user makes* and reuses it across retries of that attempt.
+   */
+  idempotencyKey: string;
+}
+
+export function useDisburse(loanId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+
+  return useMutation<DisbursementResponse, RequestError, DisburseInput>({
+    mutationFn: ({ idempotencyKey, ...body }) =>
+      client.post<DisbursementResponse>(`/api/v1/loans/${loanId}/disburse`, body, {
+        idempotencyKey,
+      }),
+    // Not retried automatically. A failed payout is a human decision, not
+    // something a client should repeat on its own.
+    retry: false,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.loan(loanId) });
+      void queryClient.invalidateQueries({ queryKey: ['loans'] });
+    },
+  });
+}
+
+export interface PostPaymentInput {
+  amount: string;
+  method: string;
+  receivedAt?: string;
+  externalReference?: string;
+  idempotencyKey: string;
+}
+
+export function usePostPayment(loanId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+
+  return useMutation<PaymentResponse, RequestError, PostPaymentInput>({
+    mutationFn: ({ idempotencyKey, ...body }) =>
+      client.post<PaymentResponse>(`/api/v1/loans/${loanId}/payments`, body, { idempotencyKey }),
+    retry: false,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.loan(loanId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.loanPayments(loanId) });
+      void queryClient.invalidateQueries({ queryKey: ['loans'] });
     },
   });
 }
