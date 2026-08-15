@@ -6,6 +6,7 @@ import { TerminusModule } from '@nestjs/terminus';
 import { DatabaseModule } from '@los/database';
 import { PermissionsGuard } from '@los/auth';
 import { LoanProductsModule } from '@los/loan-products';
+import { LoanApplicationsModule } from '@los/loan-applications';
 import { validateEnvironment } from '../config/environment';
 import { CorrelationIdMiddleware } from '../common/correlation-id.middleware';
 import { HealthController } from './health.controller';
@@ -28,6 +29,7 @@ import { HealthController } from './health.controller';
     TerminusModule,
     DatabaseModule,
     LoanProductsModule,
+    LoanApplicationsModule,
   ],
   controllers: [HealthController],
   providers: [
