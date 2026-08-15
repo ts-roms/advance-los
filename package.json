@@ -30,7 +30,9 @@
     "infra:logs": "docker compose -f infrastructure/docker/docker-compose.dev.yml logs -f",
     "db:fresh": "docker compose -f infrastructure/docker/docker-compose.dev.yml down -v && docker compose -f infrastructure/docker/docker-compose.dev.yml up -d postgres redis && node -e \"setTimeout(()=>{},4000)\" && pnpm db:migrate:deploy && pnpm db:seed",
     "verify": "nx run-many -t lint typecheck test build",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "build:workflows": "node tools/build-workflow-bundle.mjs",
+    "build:worker": "nx build worker && pnpm build:workflows"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
@@ -120,6 +122,11 @@
     "@tanstack/react-query": "^5.101.4",
     "@tanstack/react-query-devtools": "^5.101.4",
     "@tanstack/react-table": "^9.1.2",
+    "@temporalio/activity": "^1.22.0",
+    "@temporalio/client": "^1.22.0",
+    "@temporalio/common": "^1.22.0",
+    "@temporalio/worker": "^1.22.0",
+    "@temporalio/workflow": "^1.22.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "class-variance-authority": "^0.7.1",

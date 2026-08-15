@@ -15,6 +15,8 @@ import { CurrentUser, RequirePermissions, type AuthenticatedRequest } from '@los
 import { PERMISSIONS } from '@los/permissions';
 import type { AuthSubject } from '@los/permissions';
 import { ApplicationService } from '../application/application.service';
+import { PROCESS_COORDINATOR, type ProcessCoordinator } from '@los/shared';
+import { Inject } from '@nestjs/common';
 import type { ApplicationRecord } from '../domain/ports';
 
 const DECIMAL = /^\d{1,15}(\.\d{1,4})?$/;
@@ -56,7 +58,10 @@ export class UpdateApplicationDto {
 @ApiTags('Applications')
 @Controller({ path: 'applications', version: '1' })
 export class ApplicationsController {
-  constructor(private readonly applications: ApplicationService) {}
+  constructor(
+    private readonly applications: ApplicationService,
+    @Inject(PROCESS_COORDINATOR) private readonly coordinator: ProcessCoordinator,
+  ) {}
 
   @Post()
   @RequirePermissions(PERMISSIONS.APPLICATION_CREATE)
@@ -157,7 +162,19 @@ export class ApplicationsController {
       correlationId: request.correlationId ?? null,
     });
 
+    // Started after the submission has committed, never inside its transaction.
+    // A workflow started first would reference an application that a rollback
+    // then erased; and the client tolerates Temporal being down, so a workflow
+    // outage cannot block a customer from submitting.
+    const workflowId = await this.coordinator.beginOrigination({
+      applicationId: result.application.id,
+      applicationNumber: result.application.applicationNumber,
+      initiatedByStaffId: staff.staffId,
+      correlationId: request.correlationId ?? null,
+    });
+
     return {
+      workflowId,
       id: result.application.id,
       applicationNumber: result.application.applicationNumber,
       status: result.application.status,

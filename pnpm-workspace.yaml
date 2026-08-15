@@ -60,7 +60,8 @@ allowBuilds:
   prisma: true # Prisma CLI postinstall
   '@swc/core': true # decorator-aware transform for Nest + Vitest
   sharp: true # Next.js image optimization
-  '@nestjs/core': false
+  '@nestjs/core': false # install-time nag banner; declined
+  protobufjs: true # Temporal SDK protocol buffers
 
 # Collapse packages that resolve to a single version but several peer-dependency
 # variants into one physical copy.

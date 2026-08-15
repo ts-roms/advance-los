@@ -1,13 +1,15 @@
 import { Module } from '@nestjs/common';
-import { LoanProductsModule } from '@los/loan-products';
-import { AssessmentService } from '../application/assessment.service';
-import { ApprovalService } from '../application/approval.service';
+import { CreditServicesModule } from '../application/credit-services.module';
 import { CreditController } from './credit.controller';
 
+/**
+ * The credit context's HTTP surface.
+ *
+ * Services come from CreditServicesModule, which the worker imports directly.
+ */
 @Module({
-  imports: [LoanProductsModule],
+  imports: [CreditServicesModule],
   controllers: [CreditController],
-  providers: [AssessmentService, ApprovalService],
-  exports: [AssessmentService, ApprovalService],
+  exports: [CreditServicesModule],
 })
 export class CreditModule {}

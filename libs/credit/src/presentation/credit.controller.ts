@@ -4,8 +4,11 @@ import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 import { CurrentUser, RequirePermissions, type AuthenticatedRequest } from '@los/auth';
 import { PERMISSIONS } from '@los/permissions';
 import type { AuthSubject } from '@los/permissions';
+import { PROCESS_COORDINATOR, type ProcessCoordinator } from '@los/shared';
+import { Inject } from '@nestjs/common';
 import { AssessmentService } from '../application/assessment.service';
 import { ApprovalService } from '../application/approval.service';
+
 
 export class ApprovalActionDto {
   @IsIn(['APPROVE', 'REJECT'])
@@ -23,6 +26,7 @@ export class CreditController {
   constructor(
     private readonly assessments: AssessmentService,
     private readonly approvals: ApprovalService,
+    @Inject(PROCESS_COORDINATOR) private readonly coordinator: ProcessCoordinator,
   ) {}
 
   @Post('assess')
@@ -71,11 +75,20 @@ export class CreditController {
     @CurrentUser() staff: AuthSubject,
     @Req() request: AuthenticatedRequest & { ip?: string },
   ) {
-    return this.approvals.act(id, staff, {
+    const result = await this.approvals.act(id, staff, {
       decision: body.decision,
       comment: body.comment ?? null,
       ipAddress: request.ip ?? null,
       correlationId: request.correlationId ?? null,
     });
+
+    // Only a completed chain moves the workflow on; a committee tier awaiting
+    // further signatures leaves it waiting, which is what the signal's absence
+    // means.
+    if (result.status === 'APPROVED' || result.status === 'REJECTED') {
+      await this.coordinator.approvalCompleted(id, result.status);
+    }
+
+    return result;
   }
 }

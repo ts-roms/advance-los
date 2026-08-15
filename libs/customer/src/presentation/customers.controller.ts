@@ -4,8 +4,10 @@ import { IsDateString, IsEmail, IsIn, IsOptional, IsString, Matches, MaxLength, 
 import { HttpCode, HttpStatus } from '@nestjs/common';
 import { CurrentUser, RequirePermissions } from '@los/auth';
 import { PERMISSIONS, type AuthSubject } from '@los/permissions';
-import { ApiErrorCode } from '@los/shared';
+import { ApiErrorCode, PROCESS_COORDINATOR, type ProcessCoordinator } from '@los/shared';
+import { Inject } from '@nestjs/common';
 import { PrismaCustomerRepository } from '../infrastructure/prisma-customer.repository';
+
 
 const DECIMAL = /^\d{1,15}(\.\d{1,4})?$/;
 
@@ -59,7 +61,10 @@ export class CreateCustomerDto {
 @ApiTags('Customers')
 @Controller({ path: 'customers', version: '1' })
 export class CustomersController {
-  constructor(private readonly customers: PrismaCustomerRepository) {}
+  constructor(
+    private readonly customers: PrismaCustomerRepository,
+    @Inject(PROCESS_COORDINATOR) private readonly coordinator: ProcessCoordinator,
+  ) {}
 
   @Post()
   @RequirePermissions(PERMISSIONS.CUSTOMER_CREATE)
@@ -181,7 +186,15 @@ export class CustomersController {
       riskRating: body.riskRating,
       note: body.note ?? null,
     });
-    return { kycStatus: 'VERIFIED' };
+    // Wake any origination workflows waiting on this customer's identity. A
+    // customer may have several applications in flight; each has its own
+    // workflow, and a signal to a finished one is a no-op.
+    const applications = await this.customers.applicationIdsFor(id);
+    for (const applicationId of applications) {
+      await this.coordinator.identityVerified(applicationId);
+    }
+
+    return { kycStatus: 'VERIFIED', applicationsNotified: applications.length };
   }
 
   private async requireCustomer(id: string) {

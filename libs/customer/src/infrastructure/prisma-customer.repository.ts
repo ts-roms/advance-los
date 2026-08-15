@@ -215,6 +215,15 @@ export class PrismaCustomerRepository {
     });
   }
 
+  /** Applications this customer is a party to, for workflow signalling. */
+  async applicationIdsFor(customerId: string): Promise<string[]> {
+    const parties = await this.prisma.applicationParty.findMany({
+      where: { customerId },
+      select: { applicationId: true },
+    });
+    return parties.map((party) => party.applicationId);
+  }
+
   private toRecord(customer: unknown): CustomerRecord {
     const row = customer as {
       id: string;

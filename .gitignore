@@ -57,3 +57,5 @@ vitest.config.*.timestamp*
 # Next.js
 .next
 out
+# Temporal writes its bundle here when bundling on the fly
+workflow-bundle-*.js

@@ -14,6 +14,9 @@ module.exports = {
       target: 'node',
       compiler: 'tsc',
       main: './src/main.ts',
+      // No additional entry for workflows: the Temporal bundle is produced by
+      // tools/build-workflow-bundle.mjs, because Temporal's bundler cannot read
+      // a webpack artefact's exports.
       tsConfig: './tsconfig.app.json',
       assets: ['./src/assets'],
       optimization: false,
