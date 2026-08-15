@@ -1,1 +1,3 @@
-export * from './lib/api-client';
+export * from './lib/client';
+export * from './lib/resources';
+export * from './lib/hooks';

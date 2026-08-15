@@ -34,8 +34,11 @@ export interface CardTitleProps extends React.HTMLAttributes<HTMLHeadingElement>
    * navigation, and a card's correct level depends on where it sits in the page.
    * Hard-coding `h3` produces skipped levels, which is a real accessibility
    * defect rather than a cosmetic one.
+   *
+   * `h1` is permitted for the case where a card *is* the page — a sign-in
+   * screen, for instance — since a page with no h1 is its own defect.
    */
-  as?: 'h2' | 'h3' | 'h4' | 'h5';
+  as?: 'h1' | 'h2' | 'h3' | 'h4' | 'h5';
 }
 
 export const CardTitle = React.forwardRef<HTMLHeadingElement, CardTitleProps>(function CardTitle(

@@ -1,4 +1,13 @@
 import 'reflect-metadata';
+// Loaded before anything else reads process.env.
+//
+// `ConfigModule.forRoot()` also loads .env, but it does so while the AppModule
+// decorator is being evaluated — which is *after* this file's own
+// `validateEnvironment(process.env)` call in some import orders. Relying on that
+// ordering meant the early validation silently fell back to schema defaults, and
+// the symptom was CORS rejecting the staff portal's origin with no clue as to
+// why. Loading it explicitly here removes the ordering dependency.
+import 'dotenv/config';
 import { Logger, ValidationPipe, VersioningType } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
