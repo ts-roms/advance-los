@@ -31,6 +31,16 @@
             "PORT": "3002"
           }
         }
+      },
+      "typecheck": {
+        "command": "tsc --noEmit -p tsconfig.json",
+        "options": {
+          "cwd": "apps/admin-web"
+        },
+        "cache": true,
+        "dependsOn": [
+          "^build"
+        ]
       }
     }
   },

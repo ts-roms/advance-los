@@ -121,6 +121,79 @@ export interface ApplicationResponse {
     ready: boolean;
     issues: { code: string; message: string; stepId?: string; subject?: string }[];
   };
+
+  // --- Staff detail ---------------------------------------------------------
+  // Absent from the customer portal's use of this endpoint, hence optional.
+  applicant?: {
+    id: string;
+    customerNumber: string;
+    fullName: string;
+    email: string;
+    mobileNumber: string;
+    kycStatus: string;
+  } | null;
+  approvedAmount?: string | null;
+  approvedTermMonths?: number | null;
+  offerExpiresAt?: string | null;
+  assignedToName?: string | null;
+  contract?: { id: string; contractNumber: string; status: string } | null;
+  loanAccount?: { id: string; loanNumber: string; status: string } | null;
+  history?: {
+    fromStatus: string | null;
+    toStatus: string;
+    reason: string | null;
+    actorName: string | null;
+    at: string;
+  }[];
+}
+
+export interface RecordedCreditResponse {
+  assessments: {
+    id: string;
+    sequenceNumber: number;
+    currency: string;
+    grossMonthlyIncome: string;
+    recognisedMonthlyIncome: string;
+    netMonthlyIncome: string;
+    existingMonthlyObligations: string;
+    proposedInstalment: string;
+    totalMonthlyObligations: string;
+    disposableIncome: string;
+    debtToIncomeRatio: string;
+    loanToValueRatio: string | null;
+    affordableInstalment: string | null;
+    internalScore: number | null;
+    bureauScore: number | null;
+    riskGrade: string | null;
+    engineVersion: string;
+    calculatedAt: string;
+  }[];
+  decisions: {
+    id: string;
+    outcome: string;
+    source: string;
+    reasonCode: string | null;
+    reasonText: string | null;
+    engineVersion: string;
+    rules: { code: string; effect: string; passed: boolean; failureMessage?: string | null }[];
+    decidedAt: string;
+    decidedByStaffId: string | null;
+    decidedBySystem: string | null;
+    productVersionId: string | null;
+  }[];
+}
+
+export interface PendingApprovalResponse {
+  id: string;
+  stepNumber: number;
+  requiredRoleCode: string;
+  matrixCode: string;
+  requiredApprovals: number;
+  receivedApprovals: number;
+  amount: string;
+  currency: string;
+  dueAt: string | null;
+  actions: { type: string; actorRoleCode: string; actedAt: string }[];
 }
 
 export interface PageResponse<T> {

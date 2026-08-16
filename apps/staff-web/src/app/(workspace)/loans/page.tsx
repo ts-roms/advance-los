@@ -40,7 +40,7 @@ function statusIntent(status: string) {
     case 'ACTIVE':
       return 'success' as const;
     case 'OVERDUE':
-      return 'warning' as const;
+      return 'pending' as const;
     case 'WRITTEN_OFF':
       return 'danger' as const;
     case 'PENDING_DISBURSEMENT':
@@ -140,7 +140,7 @@ export default function LoansPage() {
 
       {loans.data && loans.data.items.length === 0 ? (
         <EmptyState
-          icon={<Banknote className="size-6" />}
+          icon={Banknote}
           title="No loans yet"
           description="A loan account appears here once a signed contract is booked."
         />

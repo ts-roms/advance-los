@@ -51,6 +51,23 @@ export class CreditController {
     });
   }
 
+  @Get('assessment')
+  // CREDIT_READ, not CREDIT_ASSESS: reading what was decided is not the act of
+  // deciding. Gating it on the assessment permission would hide a decision from
+  // the credit manager who may override it and from the auditor whose whole job
+  // is to read it.
+  @RequirePermissions(PERMISSIONS.CREDIT_READ)
+  @ApiOperation({
+    summary: 'The recorded credit assessments and decisions.',
+    description:
+      'What was decided and on what basis, as stored. Never recomputed for display — a page ' +
+      'showing today’s answer beside yesterday’s status would manufacture the exact ' +
+      'disagreement an auditor is looking for.',
+  })
+  async recorded(@Param('id') id: string) {
+    return this.assessments.recordedFor(id);
+  }
+
   @Get('approvals')
   @RequirePermissions(PERMISSIONS.APPROVAL_READ)
   @ApiOperation({ summary: 'The pending approval on an application, if any.' })

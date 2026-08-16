@@ -179,7 +179,7 @@ export default function QueuePage() {
 
       {queue.data && queue.data.items.length === 0 ? (
         <EmptyState
-          icon={<Inbox className="size-6" />}
+          icon={Inbox}
           title="Nothing in this queue"
           description={
             debouncedSearch || stage || productCode || assignment

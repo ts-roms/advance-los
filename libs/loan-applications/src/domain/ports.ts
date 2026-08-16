@@ -108,11 +108,44 @@ export interface Paginated<T> {
   totalPages: number;
 }
 
+/**
+ * The parts of an application a staff detail screen needs that the wizard view
+ * does not carry: who is applying, what was approved, what has been booked, and
+ * how it got here.
+ */
+export interface ApplicationStaffDetail {
+  applicant: {
+    id: string;
+    customerNumber: string;
+    fullName: string;
+    email: string;
+    mobileNumber: string;
+    kycStatus: string;
+  } | null;
+  approvedAmount: string | null;
+  approvedTermMonths: number | null;
+  offerExpiresAt: Date | null;
+  assignedToName: string | null;
+  /** Present once the offer is accepted, so the screen knows which act is next. */
+  contract: { id: string; contractNumber: string; status: string } | null;
+  loanAccount: { id: string; loanNumber: string; status: string } | null;
+  history: {
+    fromStatus: string | null;
+    toStatus: string;
+    reason: string | null;
+    actorName: string | null;
+    at: Date;
+  }[];
+}
+
 export interface ApplicationRepository {
   create(input: CreateApplicationInput): Promise<ApplicationRecord>;
 
   /** The staff work queue, filtered and paginated. */
   queue(filter: ApplicationQueueFilter): Promise<Paginated<ApplicationQueueRow>>;
+
+  /** Everything the staff detail screen needs beyond the wizard view. */
+  staffDetail(applicationId: string): Promise<ApplicationStaffDetail | null>;
 
   findById(applicationId: string): Promise<ApplicationRecord | null>;
   findByNumber(applicationNumber: string): Promise<ApplicationRecord | null>;

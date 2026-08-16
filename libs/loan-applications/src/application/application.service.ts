@@ -15,6 +15,7 @@ import {
   type ApplicationQueueRow,
   type ApplicationRecord,
   type ApplicationRepository,
+  type ApplicationStaffDetail,
   type Paginated,
 } from '../domain/ports';
 import { findConsentDocument, listConsentDocuments } from '../domain/consent-documents';
@@ -105,6 +106,17 @@ export class ApplicationService {
       });
     }
     return this.view(application);
+  }
+
+  /** The wizard view plus the staff-only detail, in one round trip each. */
+  async getWithDetail(
+    applicationId: string,
+  ): Promise<{ view: ApplicationView; detail: ApplicationStaffDetail | null }> {
+    const [view, detail] = await Promise.all([
+      this.get(applicationId),
+      this.applications.staffDetail(applicationId),
+    ]);
+    return { view, detail };
   }
 
   async listForCustomer(customerId: string): Promise<ApplicationRecord[]> {

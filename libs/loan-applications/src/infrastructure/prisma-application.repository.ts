@@ -7,6 +7,7 @@ import type {
   ApplicationQueueRow,
   ApplicationRecord,
   ApplicationRepository,
+  ApplicationStaffDetail,
   ApplicationSubmissionSnapshot,
   CreateApplicationInput,
   Paginated,
@@ -191,6 +192,90 @@ export class PrismaApplicationRepository implements ApplicationRepository {
       pageSize: filter.pageSize,
       total,
       totalPages: Math.max(1, Math.ceil(total / filter.pageSize)),
+    };
+  }
+
+  async staffDetail(applicationId: string): Promise<ApplicationStaffDetail | null> {
+    const application = await this.prisma.loanApplication.findUnique({
+      where: { id: applicationId },
+      include: {
+        assignedToStaff: true,
+        parties: { where: { role: 'PRIMARY_BORROWER' }, include: { customer: true }, take: 1 },
+        contract: { include: { loanAccount: true } },
+        statusHistory: { orderBy: { occurredAt: 'asc' } },
+      },
+    });
+
+    if (!application) return null;
+
+    // `actorStaffId` is a plain column, not a relation — history is append-only
+    // and must survive a staff record being removed, so it does not point at
+    // one. Names are resolved separately, in a single batched query rather than
+    // one per row.
+    const actorIds = [
+      ...new Set(
+        application.statusHistory
+          .map((entry) => entry.actorStaffId)
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+
+    const actors = actorIds.length
+      ? await this.prisma.staffUser.findMany({
+          where: { id: { in: actorIds } },
+          select: { id: true, firstName: true, lastName: true },
+        })
+      : [];
+
+    const actorNames = new Map(
+      actors.map((actor) => [actor.id, `${actor.firstName} ${actor.lastName}`]),
+    );
+
+    const customer = application.parties[0]?.customer ?? null;
+
+    return {
+      applicant: customer
+        ? {
+            id: customer.id,
+            customerNumber: customer.customerNumber,
+            fullName: `${customer.firstName} ${customer.lastName}`,
+            email: customer.email,
+            mobileNumber: customer.mobileNumber,
+            kycStatus: customer.kycStatus,
+          }
+        : null,
+      approvedAmount: application.approvedAmount ? String(application.approvedAmount) : null,
+      approvedTermMonths: application.approvedTermMonths,
+      offerExpiresAt: application.offerExpiresAt,
+      assignedToName: application.assignedToStaff
+        ? `${application.assignedToStaff.firstName} ${application.assignedToStaff.lastName}`
+        : null,
+      contract: application.contract
+        ? {
+            id: application.contract.id,
+            contractNumber: application.contract.contractNumber,
+            status: application.contract.status,
+          }
+        : null,
+      loanAccount: application.contract?.loanAccount
+        ? {
+            id: application.contract.loanAccount.id,
+            loanNumber: application.contract.loanAccount.loanNumber,
+            status: application.contract.loanAccount.status,
+          }
+        : null,
+      history: application.statusHistory.map((entry) => ({
+        fromStatus: entry.fromStatus,
+        toStatus: entry.toStatus,
+        reason: entry.reason,
+        // Falls back to the system that acted. Null for neither is meaningful
+        // rather than missing: it distinguishes an act by a person from one by
+        // the engine, which is the first thing anyone reading a trail asks.
+        actorName: (entry.actorStaffId ? actorNames.get(entry.actorStaffId) : null) ??
+          entry.actorSystem ??
+          null,
+        at: entry.occurredAt,
+      })),
     };
   }
 

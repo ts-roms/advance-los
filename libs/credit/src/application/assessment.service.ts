@@ -305,6 +305,76 @@ export class AssessmentService {
     };
   }
 
+  /**
+   * The credit picture as it was *recorded*, not as it would be computed now.
+   *
+   * A detail screen must show the decision that was actually made — the inputs
+   * it saw, the rules it evaluated, the engine that ran. Re-running the
+   * assessment to render a page would show today's answer beside yesterday's
+   * status, and the two would disagree the moment a product version or a
+   * customer's income changed. That disagreement is exactly what an auditor is
+   * looking for, so it must never be manufactured by the UI.
+   *
+   * Every assessment and every decision is returned, newest first: a re-assessed
+   * application has more than one, and which came first is part of the record.
+   */
+  async recordedFor(applicationId: string) {
+    const [assessments, decisions] = await Promise.all([
+      this.prisma.creditAssessment.findMany({
+        where: { applicationId },
+        orderBy: { sequenceNumber: 'desc' },
+      }),
+      this.prisma.decisionRecord.findMany({
+        where: { applicationId },
+        orderBy: { decidedAt: 'desc' },
+      }),
+    ]);
+
+    return {
+      assessments: assessments.map((row) => ({
+        id: row.id,
+        sequenceNumber: row.sequenceNumber,
+        currency: row.currency,
+        grossMonthlyIncome: String(row.grossMonthlyIncome),
+        recognisedMonthlyIncome: String(row.recognisedMonthlyIncome),
+        netMonthlyIncome: String(row.netMonthlyIncome),
+        existingMonthlyObligations: String(row.existingMonthlyObligations),
+        proposedInstalment: String(row.proposedInstalment),
+        totalMonthlyObligations: String(row.totalMonthlyObligations),
+        disposableIncome: String(row.disposableIncome),
+        debtToIncomeRatio: String(row.debtToIncomeRatio),
+        loanToValueRatio: row.loanToValueRatio ? String(row.loanToValueRatio) : null,
+        affordableInstalment: row.affordableInstalment ? String(row.affordableInstalment) : null,
+        internalScore: row.internalScore,
+        bureauScore: row.bureauScore,
+        riskGrade: row.riskGrade,
+        engineVersion: row.engineVersion,
+        calculatedAt: row.calculatedAt.toISOString(),
+      })),
+      decisions: decisions.map((row) => ({
+        id: row.id,
+        outcome: row.outcome,
+        source: row.source,
+        reasonCode: row.reasonCode,
+        reasonText: row.reasonText,
+        engineVersion: row.engineVersion,
+        // The rule trace as stored. Rendering it is the whole point of an
+        // explainable decision: "declined" without the failing rule is not a
+        // reason anyone can act on or appeal.
+        rules: (row.rulesEvaluated ?? []) as {
+          code: string;
+          effect: string;
+          passed: boolean;
+          failureMessage?: string | null;
+        }[],
+        decidedAt: row.decidedAt.toISOString(),
+        decidedByStaffId: row.decidedByStaffId,
+        decidedBySystem: row.decidedBySystem,
+        productVersionId: row.productVersionId,
+      })),
+    };
+  }
+
   private statusFor(decision: DecisionResult): ApplicationStatus {
     switch (decision.outcome) {
       case 'APPROVE':

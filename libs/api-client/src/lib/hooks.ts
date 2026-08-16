@@ -12,7 +12,9 @@ import type {
   LoanSummaryResponse,
   PageResponse,
   PaymentResponse,
+  PendingApprovalResponse,
   QueueFilters,
+  RecordedCreditResponse,
   QueueRowResponse,
   ProductSummaryResponse,
   ProductTermsResponse,
@@ -61,6 +63,8 @@ export const queryKeys = {
   loans: (query: string) => ['loans', query] as const,
   loan: (id: string) => ['loans', 'detail', id] as const,
   loanPayments: (id: string) => ['loans', 'detail', id, 'payments'] as const,
+  recordedCredit: (id: string) => ['applications', id, 'credit'] as const,
+  pendingApproval: (id: string) => ['applications', id, 'approval'] as const,
 };
 
 export function useSession(): UseQueryResult<SessionResponse, RequestError> {
@@ -278,6 +282,76 @@ export function useLoanPayments(id: string | null): UseQueryResult<PaymentRespon
     queryKey: queryKeys.loanPayments(id ?? ''),
     queryFn: () => client.get<PaymentResponse[]>(`/api/v1/loans/${id}/payments`),
     enabled: Boolean(id),
+  });
+}
+
+export function useRecordedCredit(
+  applicationId: string | null,
+  options: { enabled?: boolean } = {},
+): UseQueryResult<RecordedCreditResponse, RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.recordedCredit(applicationId ?? ''),
+    queryFn: () =>
+      client.get<RecordedCreditResponse>(`/api/v1/applications/${applicationId}/assessment`),
+    enabled: Boolean(applicationId) && options.enabled !== false,
+    // A 403 means this role cannot see credit detail; retrying cannot change it.
+    retry: (failureCount, error) => !(error instanceof ApiError) && failureCount < 2,
+  });
+}
+
+export function usePendingApproval(
+  applicationId: string | null,
+  options: { enabled?: boolean } = {},
+): UseQueryResult<{ pending: PendingApprovalResponse | null }, RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.pendingApproval(applicationId ?? ''),
+    queryFn: () =>
+      client.get<{ pending: PendingApprovalResponse | null }>(
+        `/api/v1/applications/${applicationId}/approvals`,
+      ),
+    enabled: Boolean(applicationId) && options.enabled !== false,
+    retry: (failureCount, error) => !(error instanceof ApiError) && failureCount < 2,
+  });
+}
+
+export function useAssess(applicationId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+
+  return useMutation<unknown, RequestError, void>({
+    mutationFn: () => client.post(`/api/v1/applications/${applicationId}/assess`),
+    // Assessment writes an immutable record and moves the application. Retrying
+    // it automatically would produce a second assessment for one click.
+    retry: false,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.application(applicationId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.recordedCredit(applicationId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.pendingApproval(applicationId) });
+      void queryClient.invalidateQueries({ queryKey: ['queue'] });
+    },
+  });
+}
+
+export function useApprovalAction(applicationId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+
+  return useMutation<
+    unknown,
+    RequestError,
+    { decision: 'APPROVE' | 'REJECT'; comment?: string }
+  >({
+    mutationFn: (input) =>
+      client.post(`/api/v1/applications/${applicationId}/approvals/act`, input),
+    retry: false,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.application(applicationId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.recordedCredit(applicationId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.pendingApproval(applicationId) });
+      void queryClient.invalidateQueries({ queryKey: ['queue'] });
+    },
   });
 }
 

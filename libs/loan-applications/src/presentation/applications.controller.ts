@@ -173,7 +173,22 @@ export class ApplicationsController {
   @RequirePermissions(PERMISSIONS.APPLICATION_READ)
   @ApiOperation({ summary: 'Get an application with its wizard state and readiness.' })
   async getOne(@Param('id') id: string) {
-    return this.present(await this.applications.get(id));
+    const { view, detail } = await this.applications.getWithDetail(id);
+
+    return {
+      ...this.present(view),
+      applicant: detail?.applicant ?? null,
+      approvedAmount: detail?.approvedAmount ?? null,
+      approvedTermMonths: detail?.approvedTermMonths ?? null,
+      offerExpiresAt: detail?.offerExpiresAt?.toISOString() ?? null,
+      assignedToName: detail?.assignedToName ?? null,
+      contract: detail?.contract ?? null,
+      loanAccount: detail?.loanAccount ?? null,
+      history: (detail?.history ?? []).map((entry) => ({
+        ...entry,
+        at: entry.at.toISOString(),
+      })),
+    };
   }
 
   @Patch(':id')
