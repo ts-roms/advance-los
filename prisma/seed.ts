@@ -389,6 +389,38 @@ async function seedNotificationTemplates(): Promise<void> {
 
 // -----------------------------------------------------------------------------
 
+/**
+ * Gives existing customers portal access.
+ *
+ * Customers are created through the application, not seeded, so this grants a
+ * development password to any that lack one rather than inventing people. It
+ * touches only rows with no `passwordHash`, so a customer who has set their own
+ * is never overwritten — including on a re-seed.
+ */
+async function seedCustomerPortalAccess(): Promise<number> {
+  const withoutPassword = await prisma.customer.findMany({
+    where: { passwordHash: null },
+    select: { id: true },
+  });
+
+  if (withoutPassword.length === 0) return 0;
+
+  const passwordHash = await argon2Hash(DEV_PASSWORD, {
+    memoryCost: 19_456,
+    timeCost: 2,
+    parallelism: 1,
+  });
+
+  await prisma.customer.updateMany({
+    where: { id: { in: withoutPassword.map((customer) => customer.id) } },
+    // Verified as well: an unverified account cannot sign in, and a development
+    // fixture that cannot sign in is not a fixture.
+    data: { passwordHash, emailVerifiedAt: new Date(), status: 'ACTIVE' },
+  });
+
+  return withoutPassword.length;
+}
+
 async function main(): Promise<void> {
   // Seeding writes fixed credentials and demonstration data. Running it against
   // production would create real accounts with a published password.
@@ -405,10 +437,12 @@ async function main(): Promise<void> {
   await seedProducts();
   await seedApprovalMatrix();
   await seedNotificationTemplates();
+  const portalAccounts = await seedCustomerPortalAccess();
 
   console.log('\nSeed complete.\n');
   console.log(`  Staff sign-in password for every account: ${DEV_PASSWORD}`);
-  console.log('  e.g. credit.manager@advance-los.local\n');
+  console.log('  e.g. credit.manager@advance-los.local');
+  console.log(`  Portal access granted to ${portalAccounts} customer(s), same password.\n`);
 }
 
 main()

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './global.css';
+import { Providers } from './providers';
 
 export const metadata: Metadata = {
   title: {
@@ -36,7 +37,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         >
           Skip to main content
         </a>
-        {children}
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

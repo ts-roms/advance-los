@@ -6,6 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { CUSTOMER_ROUTE_KEY } from './customer-session.guard';
 import { hasAllPermissions, type Permission } from '@los/permissions';
 import { ApiErrorCode } from '@los/shared';
 import {
@@ -45,6 +46,21 @@ export class PermissionsGuard implements CanActivate {
 
     const isPublic = this.reflector.getAllAndOverride<boolean>(PUBLIC_ROUTE_KEY, handlerAndClass);
     if (isPublic) {
+      return true;
+    }
+
+    // Borrower-portal routes are authorised by `CustomerSessionGuard`, which
+    // has already rejected anything without a valid customer session. They
+    // carry no permissions by design — a borrower's authority is "my own
+    // records", enforced by deriving the id from the session, not by a grant.
+    //
+    // This is an exemption from deny-by-default, so it is narrow: it needs the
+    // explicit `@CustomerRoute()` marker, exactly as `@Public()` does.
+    const isCustomerRoute = this.reflector.getAllAndOverride<boolean>(
+      CUSTOMER_ROUTE_KEY,
+      handlerAndClass,
+    );
+    if (isCustomerRoute) {
       return true;
     }
 

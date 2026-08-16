@@ -8,6 +8,7 @@ import {
   TOKEN_GENERATOR,
   StaffAuthenticationService,
 } from '../application/staff-authentication.service';
+import { CustomerAuthenticationService } from '../application/customer-authentication.service';
 import { SystemClock } from '../domain/ports';
 import { Argon2PasswordHasher, CryptoTokenGenerator } from '../infrastructure/crypto-adapters';
 import {
@@ -16,6 +17,7 @@ import {
 } from '../infrastructure/prisma-auth.repositories';
 import { AuthController } from './auth.controller';
 import { SessionGuard } from './session.guard';
+import { CustomerSessionGuard } from './customer-session.guard';
 
 /**
  * Composition root for authentication.
@@ -33,7 +35,9 @@ import { SessionGuard } from './session.guard';
   controllers: [AuthController],
   providers: [
     StaffAuthenticationService,
+    CustomerAuthenticationService,
     SessionGuard,
+    CustomerSessionGuard,
     {
       provide: PASSWORD_HASHER,
       inject: [ConfigService],
@@ -49,6 +53,11 @@ import { SessionGuard } from './session.guard';
     { provide: SESSION_REPOSITORY, useClass: PrismaStaffSessionRepository },
     { provide: CLOCK, useValue: SystemClock },
   ],
-  exports: [StaffAuthenticationService, SessionGuard],
+  exports: [
+    StaffAuthenticationService,
+    CustomerAuthenticationService,
+    SessionGuard,
+    CustomerSessionGuard,
+  ],
 })
 export class AuthModule {}

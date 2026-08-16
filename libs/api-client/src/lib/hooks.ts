@@ -15,6 +15,9 @@ import type {
   PendingApprovalResponse,
   AdminProductResponse,
   ProductVersionResponse,
+  PortalSessionResponse,
+  PortalApplicationResponse,
+  PortalLoanResponse,
   QueueFilters,
   RecordedCreditResponse,
   QueueRowResponse,
@@ -68,6 +71,11 @@ export const queryKeys = {
   recordedCredit: (id: string) => ['applications', id, 'credit'] as const,
   pendingApproval: (id: string) => ['applications', id, 'approval'] as const,
   adminProducts: ['admin', 'products'] as const,
+  portalSession: ['portal', 'session'] as const,
+  portalApplications: ['portal', 'applications'] as const,
+  portalApplication: (id: string) => ['portal', 'applications', id] as const,
+  portalLoans: ['portal', 'loans'] as const,
+  portalLoan: (id: string) => ['portal', 'loans', id] as const,
   productVersion: (id: string) => ['admin', 'products', 'versions', id] as const,
 };
 
@@ -565,6 +573,104 @@ export function useReversePayment(loanId: string) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.loan(loanId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.loanPayments(loanId) });
       void queryClient.invalidateQueries({ queryKey: ['loans'] });
+    },
+  });
+}
+
+// --- Borrower portal -------------------------------------------------------
+//
+// Deliberately a separate set of hooks and query keys from the staff ones. They
+// hit different endpoints behind a different guard, and sharing a cache key
+// between the two would be one bug away from showing a borrower a staff view.
+
+export function usePortalSession(): UseQueryResult<PortalSessionResponse, RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.portalSession,
+    queryFn: () => client.get<PortalSessionResponse>('/api/v1/portal/me'),
+    retry: false,
+    staleTime: 60_000,
+  });
+}
+
+export function usePortalSignIn() {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+
+  return useMutation<
+    { customer: NonNullable<PortalSessionResponse['customer']> },
+    RequestError,
+    { email: string; password: string }
+  >({
+    mutationFn: (credentials) => client.post('/api/v1/portal/sign-in', credentials),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.portalSession });
+    },
+  });
+}
+
+export function usePortalSignOut() {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+
+  return useMutation<void, RequestError, void>({
+    mutationFn: () => client.post<void>('/api/v1/portal/sign-out'),
+    // Cleared, not invalidated: everything cached belongs to the borrower who
+    // just left.
+    onSuccess: () => queryClient.clear(),
+  });
+}
+
+export function usePortalApplications(): UseQueryResult<
+  { items: PortalApplicationResponse[] },
+  RequestError
+> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.portalApplications,
+    queryFn: () => client.get<{ items: PortalApplicationResponse[] }>('/api/v1/portal/applications'),
+  });
+}
+
+export function usePortalApplication(
+  id: string | null,
+): UseQueryResult<PortalApplicationResponse, RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.portalApplication(id ?? ''),
+    queryFn: () => client.get<PortalApplicationResponse>(`/api/v1/portal/applications/${id}`),
+    enabled: Boolean(id),
+  });
+}
+
+export function usePortalLoans(): UseQueryResult<{ items: PortalLoanResponse[] }, RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.portalLoans,
+    queryFn: () => client.get<{ items: PortalLoanResponse[] }>('/api/v1/portal/loans'),
+  });
+}
+
+export function usePortalLoan(id: string | null): UseQueryResult<PortalLoanResponse, RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.portalLoan(id ?? ''),
+    queryFn: () => client.get<PortalLoanResponse>(`/api/v1/portal/loans/${id}`),
+    enabled: Boolean(id),
+  });
+}
+
+export function usePortalAcceptOffer(applicationId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+
+  return useMutation<ContractResponse, RequestError, void>({
+    mutationFn: () =>
+      client.post<ContractResponse>(`/api/v1/portal/applications/${applicationId}/accept-offer`),
+    retry: false,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.portalApplications });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.portalApplication(applicationId) });
     },
   });
 }

@@ -4,7 +4,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TerminusModule } from '@nestjs/terminus';
 import { DatabaseModule } from '@los/database';
-import { AuthModule, PermissionsGuard, SessionGuard } from '@los/auth';
+import { AuthModule, CustomerSessionGuard, PermissionsGuard, SessionGuard } from '@los/auth';
 import { LoanProductsModule } from '@los/loan-products';
 import { LoanApplicationsModule } from '@los/loan-applications';
 import { CustomerModule } from '@los/customer';
@@ -13,6 +13,7 @@ import { DocumentsModule } from '@los/documents';
 import { CreditModule } from '@los/credit';
 import { PaymentsModule } from '@los/payments';
 import { LoansModule } from '@los/loans';
+import { PortalModule } from '@los/portal';
 import { WorkflowModule } from '@los/workflow';
 import { validateEnvironment } from '../config/environment';
 import { CorrelationIdMiddleware } from '../common/correlation-id.middleware';
@@ -43,6 +44,7 @@ import { HealthController } from './health.controller';
     CreditModule,
     PaymentsModule,
     LoansModule,
+    PortalModule,
     LoanProductsModule,
     LoanApplicationsModule,
   ],
@@ -54,6 +56,10 @@ import { HealthController } from './health.controller';
     // Identity before authorisation: SessionGuard answers "who are you?" and
     // never rejects; PermissionsGuard answers "may you?" and does.
     { provide: APP_GUARD, useClass: SessionGuard },
+    // The borrower portal's own identity. Runs before PermissionsGuard and
+    // rejects outright: a portal route has no meaning without a borrower, and
+    // there is no permission check behind it to produce the 401 instead.
+    { provide: APP_GUARD, useClass: CustomerSessionGuard },
     // Registered globally so authorisation is deny-by-default. A controller
     // added without decorators is protected; exposure requires an explicit
     // @Public(). The reverse arrangement means one forgotten decorator

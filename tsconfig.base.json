@@ -53,7 +53,8 @@
       "@los/workflow": ["./libs/workflow/src/index.ts"],
       "@los/workflow-defs": ["./libs/workflow/src/workflows/index.ts"],
       "@los/loans": ["./libs/loans/src/index.ts"],
-      "@los/payments": ["./libs/payments/src/index.ts"]
+      "@los/payments": ["./libs/payments/src/index.ts"],
+      "@los/portal": ["./libs/portal/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp", "dist", "**/dist", "**/.next"]

@@ -4,14 +4,32 @@
     {
       "name": "staff-web",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["nx", "dev", "staff-web"],
+      "runtimeArgs": [
+        "nx",
+        "dev",
+        "staff-web"
+      ],
       "port": 3001
     },
     {
       "name": "admin-web",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["nx", "dev", "admin-web"],
+      "runtimeArgs": [
+        "nx",
+        "dev",
+        "admin-web"
+      ],
       "port": 3002
+    },
+    {
+      "name": "customer-web",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "nx",
+        "dev",
+        "customer-web"
+      ],
+      "port": 3000
     }
   ]
 }

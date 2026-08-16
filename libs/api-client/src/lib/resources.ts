@@ -268,6 +268,66 @@ export interface ProductVersionResponse {
   approvedAt: string | null;
 }
 
+export interface PortalSessionResponse {
+  authenticated: boolean;
+  customer?: {
+    customerId: string;
+    customerNumber: string;
+    displayName: string;
+    email: string;
+    kycStatus: string;
+  };
+}
+
+export interface PortalApplicationResponse {
+  id: string;
+  applicationNumber: string;
+  status: ApplicationStatus;
+  productName: string;
+  requestedAmount: string;
+  requestedTermMonths: number;
+  approvedAmount: string | null;
+  approvedTermMonths?: number | null;
+  currency: string;
+  purpose?: string | null;
+  submittedAt: string | null;
+  createdAt?: string;
+  offerExpiresAt: string | null;
+  canAcceptOffer: boolean;
+  contract?: {
+    contractNumber: string;
+    status: string;
+    instalment: string;
+    totalRepayable: string;
+  } | null;
+  loanId?: string | null;
+  documents?: { id: string; type: string; fileName: string; status: string; uploadedAt: string }[];
+  timeline?: { status: string; at: string }[];
+}
+
+export interface PortalLoanResponse {
+  id: string;
+  loanNumber: string;
+  status: string;
+  principal: string;
+  instalment: string;
+  currency: string;
+  outstanding: string;
+  totalPaid?: string;
+  daysPastDue: number;
+  maturityDate: string | null;
+  nextDue?: { periodNumber: number; dueDate: string; amount: string } | null;
+  schedule?: {
+    periodNumber: number;
+    dueDate: string;
+    instalment: string;
+    principal: string;
+    interest: string;
+    isSettled: boolean;
+  }[];
+  payments?: { receiptNumber: string; receivedAt: string; method: string; amount: string }[];
+}
+
 export interface PageResponse<T> {
   items: T[];
   page: number;
