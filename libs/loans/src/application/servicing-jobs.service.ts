@@ -1,3 +1,4 @@
+import { hostname } from 'node:os';
 import { Injectable, Logger } from '@nestjs/common';
 import { Money } from '@los/shared';
 // The nightly run writes ledger entries, schedule rows and account state
@@ -5,7 +6,20 @@ import { Money } from '@los/shared';
 // eslint-disable-next-line no-restricted-imports
 import { PrismaService } from '@los/database';
 import { LedgerEntryType, deriveBalances, prepareEntry, type LedgerLine } from '../domain/ledger';
+import { toLedgerLines } from './ledger-lines';
 import { accrualsDue, assessDelinquency, type AccrualDue, type OutstandingPeriod } from '../domain/delinquency';
+
+/**
+ * How long a run may go without a heartbeat before another worker may take it.
+ *
+ * Generous on purpose: taking over a run that is merely slow would put two
+ * workers on the same loans, which is the exact thing the claim exists to
+ * prevent. Waiting too long only delays a repair.
+ */
+const STALE_RUN_MS = 30 * 60_000;
+
+/** Loans between heartbeats. */
+const HEARTBEAT_EVERY = 50;
 
 export interface ServicingRunResult {
   asOf: string;
@@ -15,6 +29,8 @@ export interface ServicingRunResult {
   loansMarkedOverdue: number;
   loansReturnedToCurrent: number;
   errors: { loanNumber: string; message: string }[];
+  /** True when another worker already held this date and this call did nothing. */
+  skipped: boolean;
 }
 
 /**
@@ -40,7 +56,100 @@ export class ServicingJobsService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  async runDailyServicing(asOf = new Date()): Promise<ServicingRunResult> {
+  /**
+   * Claims a run date, or reports that someone else holds it.
+   *
+   * The unique key on `runDate` is the lock. A second worker's insert loses,
+   * which is the whole mechanism — no advisory lock to leak, nothing tied to a
+   * connection that a pooled client might not reuse.
+   *
+   * A run left IN_PROGRESS by a killed worker would otherwise block that date
+   * forever, so a stale one is taken over: `heartbeatAt` older than the
+   * threshold is evidence the holder is gone, rather than a guess based on when
+   * it started. A slow run that is still beating keeps its claim.
+   */
+  private async claim(
+    runDate: Date,
+    claimedBy: string,
+  ): Promise<{ runId: string } | { heldBy: string | null }> {
+    const dateOnly = new Date(runDate.toISOString().slice(0, 10));
+
+    try {
+      const run = await this.prisma.servicingRun.create({
+        data: { runDate: dateOnly, status: 'IN_PROGRESS', claimedBy },
+      });
+      return { runId: run.id };
+    } catch {
+      // Someone already holds this date, or held it and died.
+      const existing = await this.prisma.servicingRun.findUnique({
+        where: { runDate: dateOnly },
+      });
+
+      if (!existing) throw new Error('Could not claim the servicing run.');
+
+      if (existing.status === 'COMPLETED') {
+        return { heldBy: 'a completed run' };
+      }
+
+      const stale = Date.now() - existing.heartbeatAt.getTime() > STALE_RUN_MS;
+      if (existing.status === 'IN_PROGRESS' && !stale) {
+        return { heldBy: existing.claimedBy };
+      }
+
+      // Failed, or in progress but silent for long enough that the holder is
+      // gone. Taken over rather than left blocking the date indefinitely.
+      const taken = await this.prisma.servicingRun.update({
+        where: { id: existing.id },
+        data: {
+          status: 'IN_PROGRESS',
+          claimedBy,
+          startedAt: new Date(),
+          heartbeatAt: new Date(),
+          finishedAt: null,
+          errorMessage: null,
+        },
+      });
+
+      this.logger.warn(
+        `Took over a ${existing.status.toLowerCase()} servicing run for ` +
+          `${dateOnly.toISOString().slice(0, 10)} previously held by ${existing.claimedBy ?? 'unknown'}.`,
+      );
+
+      return { runId: taken.id };
+    }
+  }
+
+  async runDailyServicing(
+    asOf = new Date(),
+    options: { claimedBy?: string; force?: boolean } = {},
+  ): Promise<ServicingRunResult> {
+    const claimedBy = options.claimedBy ?? `${process.pid}@${hostname()}`;
+
+    // `force` exists for the manual trigger: an operator re-running a completed
+    // day on purpose is a different thing from a second replica colliding with
+    // the first, and only the second should be refused.
+    const claim = options.force
+      ? { runId: null as string | null }
+      : await this.claim(asOf, claimedBy);
+
+    if ('heldBy' in claim) {
+      this.logger.log(
+        `Servicing for ${asOf.toISOString().slice(0, 10)} is already held by ${claim.heldBy ?? 'another worker'}; skipping.`,
+      );
+      return {
+        asOf: asOf.toISOString().slice(0, 10),
+        loansExamined: 0,
+        accrualsPosted: 0,
+        penaltiesCharged: 0,
+        loansMarkedOverdue: 0,
+        loansReturnedToCurrent: 0,
+        errors: [],
+        skipped: true,
+      };
+    }
+
+    const runId = claim.runId;
+
     const loans = await this.prisma.loanAccount.findMany({
       where: { status: 'ACTIVE' },
       select: { id: true, loanNumber: true },
@@ -54,34 +163,105 @@ export class ServicingJobsService {
       loansMarkedOverdue: 0,
       loansReturnedToCurrent: 0,
       errors: [],
+      skipped: false,
     };
 
-    for (const loan of loans) {
-      try {
-        const outcome = await this.serviceOne(loan.id, asOf);
-        result.accrualsPosted += outcome.accruals;
-        result.penaltiesCharged += outcome.penalties;
-        if (outcome.becameOverdue) result.loansMarkedOverdue += 1;
-        if (outcome.becameCurrent) result.loansReturnedToCurrent += 1;
-      } catch (error) {
-        // Recorded and carried past, not swallowed. A run that reports which
-        // loans it could not age is useful; one that dies on the first bad row
-        // leaves the rest of the book un-aged with nothing to show for it.
-        result.errors.push({
-          loanNumber: loan.loanNumber,
-          message: error instanceof Error ? error.message : String(error),
-        });
-        this.logger.error(`Servicing ${loan.loanNumber} failed: ${String(error)}`);
+    let sinceHeartbeat = 0;
+
+    try {
+      for (const loan of loans) {
+        try {
+          const outcome = await this.serviceOne(loan.id, asOf);
+          result.accrualsPosted += outcome.accruals;
+          result.penaltiesCharged += outcome.penalties;
+          if (outcome.becameOverdue) result.loansMarkedOverdue += 1;
+          if (outcome.becameCurrent) result.loansReturnedToCurrent += 1;
+        } catch (error) {
+          // Recorded and carried past, not swallowed. A run that reports which
+          // loans it could not age is useful; one that dies on the first bad row
+          // leaves the rest of the book un-aged with nothing to show for it.
+          result.errors.push({
+            loanNumber: loan.loanNumber,
+            message: error instanceof Error ? error.message : String(error),
+          });
+          this.logger.error(`Servicing ${loan.loanNumber} failed: ${String(error)}`);
+        }
+
+        // Beaten periodically rather than per loan: the point is to prove the
+        // process is alive, and a write per loan would double the run's writes
+        // to say so.
+        sinceHeartbeat += 1;
+        if (runId && sinceHeartbeat >= HEARTBEAT_EVERY) {
+          sinceHeartbeat = 0;
+          await this.prisma.servicingRun.update({
+            where: { id: runId },
+            data: { heartbeatAt: new Date() },
+          });
+        }
       }
+    } catch (error) {
+      // Marked FAILED rather than left IN_PROGRESS. The stale-heartbeat rule
+      // would eventually free the date anyway, but only after half an hour of
+      // the portfolio silently not ageing.
+      if (runId) {
+        await this.prisma.servicingRun.update({
+          where: { id: runId },
+          data: {
+            status: 'FAILED',
+            finishedAt: new Date(),
+            errorMessage: error instanceof Error ? error.message : String(error),
+          },
+        });
+      }
+      throw error;
+    }
+
+    if (runId) {
+      await this.prisma.servicingRun.update({
+        where: { id: runId },
+        data: {
+          status: 'COMPLETED',
+          finishedAt: new Date(),
+          heartbeatAt: new Date(),
+          loansExamined: result.loansExamined,
+          accrualsPosted: result.accrualsPosted,
+          penaltiesCharged: result.penaltiesCharged,
+          loansInArrears: result.loansMarkedOverdue,
+          failures: result.errors.length > 0 ? (result.errors as never) : undefined,
+        },
+      });
     }
 
     this.logger.log(
       `Servicing run as of ${result.asOf}: ${result.loansExamined} loans, ` +
         `${result.accrualsPosted} accruals, ${result.penaltiesCharged} penalties, ` +
-        `${result.loansMarkedOverdue} newly overdue, ${result.errors.length} errors`,
+        `${result.loansMarkedOverdue} newly in arrears, ${result.errors.length} errors`,
     );
 
     return result;
+  }
+
+  /** Recent runs, newest first — the operator's answer to "did it run?". */
+  async recentRuns(limit = 30) {
+    const runs = await this.prisma.servicingRun.findMany({
+      orderBy: { runDate: 'desc' },
+      take: limit,
+    });
+
+    return runs.map((run) => ({
+      id: run.id,
+      runDate: run.runDate.toISOString().slice(0, 10),
+      status: run.status,
+      claimedBy: run.claimedBy,
+      startedAt: run.startedAt.toISOString(),
+      finishedAt: run.finishedAt?.toISOString() ?? null,
+      loansExamined: run.loansExamined,
+      accrualsPosted: run.accrualsPosted,
+      penaltiesCharged: run.penaltiesCharged,
+      loansInArrears: run.loansInArrears,
+      failures: run.failures,
+      errorMessage: run.errorMessage,
+    }));
   }
 
   private async serviceOne(loanAccountId: string, asOf: Date) {
@@ -179,13 +359,7 @@ export class ServicingJobsService {
 
     let sequence = account.ledgerEntries.at(-1)?.sequenceNumber ?? 0;
     let balance = deriveBalances(
-      account.ledgerEntries.map(
-        (entry): LedgerLine => ({
-          type: entry.type as LedgerEntryType,
-          direction: entry.direction as 'DEBIT' | 'CREDIT',
-          amount: Money.of(String(entry.amount), currency),
-        }),
-      ),
+      toLedgerLines(account.ledgerEntries, currency),
       currency,
     ).totalOutstanding;
 
@@ -254,13 +428,7 @@ export class ServicingJobsService {
 
       const after = deriveBalances(
         [
-          ...account.ledgerEntries.map(
-            (entry): LedgerLine => ({
-              type: entry.type as LedgerEntryType,
-              direction: entry.direction as 'DEBIT' | 'CREDIT',
-              amount: Money.of(String(entry.amount), currency),
-            }),
-          ),
+          ...toLedgerLines(account.ledgerEntries, currency),
           ...accruals.map(
             (accrual): LedgerLine => ({
               type: LedgerEntryType.INTEREST_ACCRUAL,

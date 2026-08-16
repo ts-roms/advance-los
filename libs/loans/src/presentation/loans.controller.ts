@@ -15,6 +15,7 @@ import {
 import { Type } from 'class-transformer';
 import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsIn,
   IsInt,
   IsISO8601,
@@ -60,6 +61,27 @@ export class RunServicingDto {
    * day of arrears.
    */
   @IsOptional() @IsISO8601() asOf?: string;
+
+  /**
+   * Re-run a date another run already holds.
+   *
+   * An operator deliberately replaying a day is a different thing from a second
+   * worker colliding with the first, and only the second should be refused. The
+   * run is idempotent either way, so this costs nothing but honesty about
+   * intent.
+   */
+  @IsOptional() @IsBoolean() force?: boolean;
+}
+
+export class ReversePaymentDto {
+  /**
+   * Required, and not defaulted.
+   *
+   * A reversal takes money back off a borrower's account. "Why" is the only
+   * thing that distinguishes a correction from an error, and it is what the
+   * borrower will be told.
+   */
+  @IsString() @MinLength(4) @MaxLength(500) reason!: string;
 }
 
 export class LoanQueryDto {
@@ -222,7 +244,19 @@ export class LoansController {
       'same day changes nothing.',
   })
   async runServicing(@Body() body: RunServicingDto) {
-    return this.servicing.runDailyServicing(body.asOf ? new Date(body.asOf) : undefined);
+    return this.servicing.runDailyServicing(body.asOf ? new Date(body.asOf) : undefined, {
+      force: body.force === true,
+    });
+  }
+
+  @Get('servicing/runs')
+  @RequirePermissions(PERMISSIONS.LOAN_READ)
+  @ApiOperation({
+    summary: 'Recent servicing runs.',
+    description: 'What ran, when, what it did and what it could not do.',
+  })
+  async servicingRuns() {
+    return { items: await this.servicing.recentRuns() };
   }
 
   @Get('loans')
@@ -266,6 +300,29 @@ export class LoansController {
       method: body.method,
       receivedAt: body.receivedAt ? new Date(body.receivedAt) : null,
       externalReference: body.externalReference ?? null,
+      staffId: staff.staffId,
+      correlationId: request.correlationId ?? null,
+    });
+  }
+
+  @Post('payments/:paymentId/reverse')
+  @RequirePermissions(PERMISSIONS.PAYMENT_REVERSE)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Reverse a posted payment.',
+    description:
+      'A bounced cheque, a misapplied receipt. Nothing is deleted: each entry the payment ' +
+      'wrote gets a REVERSAL naming it, the receipt flips to REVERSED, and the periods it ' +
+      'settled are opened again. Reversing twice is a retry, not a second reversal.',
+  })
+  async reversePayment(
+    @Param('paymentId') paymentId: string,
+    @Body() body: ReversePaymentDto,
+    @CurrentUser() staff: AuthSubject,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.payments.reverse(paymentId, {
+      reason: body.reason,
       staffId: staff.staffId,
       correlationId: request.correlationId ?? null,
     });

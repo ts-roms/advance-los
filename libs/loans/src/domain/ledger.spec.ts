@@ -237,6 +237,117 @@ describe('deriveBalances', () => {
   it('returns zero balances for an empty ledger', () => {
     expect(deriveBalances([], PHP).totalOutstanding.isZero()).toBe(true);
   });
+
+  describe('reversals', () => {
+    /** A reversal moves opposite to what it undoes, and says what that was. */
+    function reversalOf(type: LedgerEntryType, amount: string): LedgerLine {
+      return {
+        type: LedgerEntryType.REVERSAL,
+        direction: ENTRY_DIRECTION[type] === 'CREDIT' ? 'DEBIT' : 'CREDIT',
+        amount: money(amount),
+        reverses: type,
+      };
+    }
+
+    it('puts a reversed payment back on the balance', () => {
+      const balances = deriveBalances(
+        [
+          line(LedgerEntryType.DISBURSEMENT, '60000'),
+          line(LedgerEntryType.PRINCIPAL_PAYMENT, '5000'),
+          reversalOf(LedgerEntryType.PRINCIPAL_PAYMENT, '5000'),
+        ],
+        PHP,
+      );
+      expect(balances.principalBalance.toString()).toBe('60000.0000');
+    });
+
+    it('takes a reversed receipt back out of total paid', () => {
+      // The defect this guards against: classifying purely by type counted the
+      // reversal as another receipt, so reversing a payment *increased*
+      // collections.
+      const balances = deriveBalances(
+        [
+          line(LedgerEntryType.DISBURSEMENT, '60000'),
+          line(LedgerEntryType.PRINCIPAL_PAYMENT, '5000'),
+          reversalOf(LedgerEntryType.PRINCIPAL_PAYMENT, '5000'),
+        ],
+        PHP,
+      );
+      expect(balances.totalPaid.isZero()).toBe(true);
+    });
+
+    it('restores interest and penalty balances to their bucket', () => {
+      const balances = deriveBalances(
+        [
+          line(LedgerEntryType.INTEREST_ACCRUAL, '900'),
+          line(LedgerEntryType.INTEREST_PAYMENT, '900'),
+          line(LedgerEntryType.PENALTY_CHARGE, '200'),
+          line(LedgerEntryType.PENALTY_PAYMENT, '200'),
+          reversalOf(LedgerEntryType.INTEREST_PAYMENT, '900'),
+          reversalOf(LedgerEntryType.PENALTY_PAYMENT, '200'),
+        ],
+        PHP,
+      );
+      expect(balances.interestBalance.toString()).toBe('900.0000');
+      expect(balances.penaltyBalance.toString()).toBe('200.0000');
+      expect(balances.totalPaid.isZero()).toBe(true);
+    });
+
+    it('leaves the account exactly where it started', () => {
+      const before = deriveBalances([line(LedgerEntryType.DISBURSEMENT, '60000')], PHP);
+
+      const after = deriveBalances(
+        [
+          line(LedgerEntryType.DISBURSEMENT, '60000'),
+          line(LedgerEntryType.INTEREST_ACCRUAL, '900'),
+          line(LedgerEntryType.INTEREST_PAYMENT, '900'),
+          line(LedgerEntryType.PRINCIPAL_PAYMENT, '4600'),
+          reversalOf(LedgerEntryType.INTEREST_PAYMENT, '900'),
+          reversalOf(LedgerEntryType.PRINCIPAL_PAYMENT, '4600'),
+        ],
+        PHP,
+      );
+
+      // The accrual stands — it was interest genuinely earned. Only the payment
+      // is undone.
+      expect(after.principalBalance.toString()).toBe(before.principalBalance.toString());
+      expect(after.interestBalance.toString()).toBe('900.0000');
+      expect(after.totalPaid.isZero()).toBe(true);
+    });
+
+    it('ignores a reversal that does not say what it reverses', () => {
+      // Cannot be produced by prepareEntry, but a row predating that rule must
+      // not be dropped into an arbitrary bucket.
+      const balances = deriveBalances(
+        [
+          line(LedgerEntryType.DISBURSEMENT, '60000'),
+          { type: LedgerEntryType.REVERSAL, direction: 'DEBIT', amount: money('5000') },
+        ],
+        PHP,
+      );
+      expect(balances.principalBalance.toString()).toBe('60000.0000');
+    });
+
+    it('does not double-count a reversal that is itself reversed', () => {
+      const balances = deriveBalances(
+        [
+          line(LedgerEntryType.DISBURSEMENT, '60000'),
+          line(LedgerEntryType.PRINCIPAL_PAYMENT, '5000'),
+          reversalOf(LedgerEntryType.PRINCIPAL_PAYMENT, '5000'),
+          // The reversal reversed: the payment stands again.
+          {
+            type: LedgerEntryType.REVERSAL,
+            direction: 'CREDIT',
+            amount: money('5000'),
+            reverses: LedgerEntryType.PRINCIPAL_PAYMENT,
+          },
+        ],
+        PHP,
+      );
+      expect(balances.principalBalance.toString()).toBe('55000.0000');
+      expect(balances.totalPaid.toString()).toBe('5000.0000');
+    });
+  });
 });
 
 describe('payment allocation', () => {

@@ -11,11 +11,9 @@ import type { ServicingJobsService } from '@los/loans';
  * a cron that fires exactly once but whose job is not idempotent is the more
  * fragile arrangement of the two.
  *
- * For multiple worker replicas this needs a lock, or the pass needs to move to
- * a Temporal Schedule so exactly one execution runs. Two replicas today would
- * both run it, and while the guards mean neither would double-charge, they
- * would race on the same rows. Called out here rather than left to be
- * discovered.
+ * Safe with several replicas: the run claims its date in `servicing_run`, and
+ * a unique key means only one worker wins. The losers return `skipped` and do
+ * nothing, so every replica can tick on its own timer without coordination.
  */
 export function startServicingScheduler(
   servicing: ServicingJobsService,
@@ -41,6 +39,12 @@ export function startServicingScheduler(
     try {
       const result = await servicing.runDailyServicing(now);
       lastRunDate = today;
+
+      if (result.skipped) {
+        // Another replica claimed the date. Normal, and not worth an error.
+        logger.log(`Servicing for ${today} is held by another worker.`);
+        return;
+      }
 
       logger.log(
         `Serviced ${result.loansExamined} loans: ${result.accrualsPosted} accruals, ` +

@@ -6,6 +6,7 @@ import { ApiErrorCode, Money, sumMoney } from '@los/shared';
 // a discrepancy in someone's loan balance.
 // eslint-disable-next-line no-restricted-imports
 import { PrismaService } from '@los/database';
+import { toLedgerLines } from './ledger-lines';
 import {
   ENTRY_DIRECTION,
   LedgerEntryType,
@@ -107,13 +108,7 @@ export class PaymentPostingService {
     // columns. The cache is a convenience for listing; posting money against a
     // stale number is how balances drift.
     const balances = deriveBalances(
-      account.ledgerEntries.map(
-        (entry): LedgerLine => ({
-          type: entry.type as LedgerEntryType,
-          direction: entry.direction as 'DEBIT' | 'CREDIT',
-          amount: Money.of(String(entry.amount), currency),
-        }),
-      ),
+      toLedgerLines(account.ledgerEntries, currency),
       currency,
     );
 
@@ -313,13 +308,7 @@ export class PaymentPostingService {
 
       const after = deriveBalances(
         [
-          ...account.ledgerEntries.map(
-            (entry): LedgerLine => ({
-              type: entry.type as LedgerEntryType,
-              direction: entry.direction as 'DEBIT' | 'CREDIT',
-              amount: Money.of(String(entry.amount), currency),
-            }),
-          ),
+          ...toLedgerLines(account.ledgerEntries, currency),
           ...charged.map(
             (line): LedgerLine => ({
               type: line.type,
@@ -423,6 +412,186 @@ export class PaymentPostingService {
     config.book.set(scheduleEntryId, (config.book.get(scheduleEntryId) ?? zero).plus(amount));
 
     return { type: config.charge, amount };
+  }
+
+  /**
+   * Reverses a posted payment.
+   *
+   * A bounced cheque, a misapplied receipt, a duplicate that slipped past the
+   * idempotency key. The money did not arrive, or did not arrive here.
+   *
+   * Nothing is deleted. Each entry the payment wrote gets a REVERSAL naming it,
+   * so the account shows the payment, the reversal, and why — which is what an
+   * auditor needs and what a delete destroys. The receipt row flips to REVERSED
+   * rather than disappearing: a bounced cheque is part of the account's history,
+   * not an absence from it.
+   *
+   * The schedule rows it settled are un-applied, because a period paid with
+   * money that never arrived is not paid.
+   */
+  async reverse(
+    paymentId: string,
+    input: { reason: string; staffId: string; correlationId?: string | null },
+  ) {
+    const payment = await this.prisma.payment.findUnique({
+      where: { id: paymentId },
+      include: { loanAccount: true },
+    });
+
+    if (!payment) {
+      throw new NotFoundException({
+        code: ApiErrorCode.NOT_FOUND,
+        message: 'Payment not found.',
+      });
+    }
+
+    if (payment.status === 'REVERSED') {
+      // Idempotent: reversing twice is a retry, not a second reversal. Posting
+      // compensating entries again would credit the borrower for money that was
+      // already taken back.
+      return { ...this.present(payment, { replayed: true }), reversed: true };
+    }
+
+    const currency = payment.currency as 'PHP';
+
+    const entries = await this.prisma.ledgerEntry.findMany({
+      where: { sourceType: 'PAYMENT', sourceId: paymentId },
+      orderBy: { sequenceNumber: 'asc' },
+    });
+
+    if (entries.length === 0) {
+      throw new ConflictException({
+        code: ApiErrorCode.CONFLICT,
+        message: 'This payment has no ledger entries to reverse.',
+      });
+    }
+
+    const account = await this.prisma.loanAccount.findUniqueOrThrow({
+      where: { id: payment.loanAccountId },
+      include: { ledgerEntries: { orderBy: { sequenceNumber: 'asc' } } },
+    });
+
+    let sequence = account.ledgerEntries.at(-1)?.sequenceNumber ?? 0;
+    let balance = deriveBalances(
+      toLedgerLines(account.ledgerEntries, currency),
+      currency,
+    ).totalOutstanding;
+
+    const now = new Date();
+
+    await this.prisma.transaction(async (tx) => {
+      let lastEntryId: string | null = account.balancesAsOfEntryId;
+
+      for (const original of entries) {
+        const amount = Money.of(String(original.amount), currency);
+
+        const entry = prepareEntry({
+          entry: {
+            type: LedgerEntryType.REVERSAL,
+            amount,
+            effectiveDate: now,
+            sourceType: 'REVERSAL',
+            sourceId: paymentId,
+            scheduleEntryId: original.scheduleEntryId,
+            reversesEntryId: original.id,
+            description: `Reversal of ${payment.receiptNumber}: ${input.reason}`,
+            // Opposite of whatever it undoes. A payment was a CREDIT, so its
+            // reversal is a DEBIT — the debt comes back.
+            direction: original.direction === 'CREDIT' ? 'DEBIT' : 'CREDIT',
+          },
+          previousSequence: sequence,
+          currentBalance: balance,
+        });
+
+        const posted = await tx.ledgerEntry.create({
+          data: {
+            loanAccountId: payment.loanAccountId,
+            sequenceNumber: entry.sequenceNumber,
+            type: entry.type as never,
+            direction: entry.direction,
+            amount: entry.amount.toString(),
+            currency: payment.currency,
+            balanceAfter: entry.balanceAfter.toString(),
+            effectiveDate: entry.effectiveDate,
+            sourceType: entry.sourceType,
+            sourceId: entry.sourceId,
+            scheduleEntryId: entry.scheduleEntryId,
+            reversesEntryId: entry.reversesEntryId,
+            description: entry.description,
+            postedByStaffId: input.staffId,
+            correlationId: input.correlationId ?? null,
+          },
+        });
+
+        sequence = entry.sequenceNumber;
+        balance = entry.balanceAfter;
+        lastEntryId = posted.id;
+
+        // Un-apply the schedule row. `decrement` rather than a recomputed value
+        // so two reversals racing cannot both read the same starting figure.
+        if (original.scheduleEntryId) {
+          const column = SCHEDULE_COLUMN[original.type as LedgerEntryType];
+          if (column) {
+            await tx.scheduleEntry.update({
+              where: { id: original.scheduleEntryId },
+              data: {
+                [column]: { decrement: amount.toString() },
+                // A period settled by this payment is open again.
+                isSettled: false,
+                settledAt: null,
+              },
+            });
+          }
+        }
+      }
+
+      await tx.payment.update({
+        where: { id: paymentId },
+        data: {
+          status: 'REVERSED',
+          reversedAt: now,
+          reversalReason: input.reason,
+          reversedByStaffId: input.staffId,
+        },
+      });
+
+      const after = deriveBalances(
+        [
+          ...toLedgerLines(account.ledgerEntries, currency),
+          ...entries.map(
+            (original): LedgerLine => ({
+              // A reversal is classified by what it undoes, so the balance it
+              // restores lands in the same bucket the payment took it from.
+              type: original.type as LedgerEntryType,
+              direction: original.direction === 'CREDIT' ? 'DEBIT' : 'CREDIT',
+              amount: Money.of(String(original.amount), currency),
+            }),
+          ),
+        ],
+        currency,
+      );
+
+      await tx.loanAccount.update({
+        where: { id: payment.loanAccountId },
+        data: {
+          principalBalance: after.principalBalance.toString(),
+          interestBalance: after.interestBalance.toString(),
+          feeBalance: after.feeBalance.toString(),
+          penaltyBalance: after.penaltyBalance.toString(),
+          totalPaid: after.totalPaid.toString(),
+          balancesAsOfEntryId: lastEntryId,
+          // A loan closed by the payment being reversed is open again.
+          ...(account.status === 'CLOSED' ? { status: 'ACTIVE' as const, closedAt: null } : {}),
+        },
+      });
+    });
+
+    this.logger.warn(
+      `Reversed ${payment.receiptNumber} on ${payment.loanAccount.loanNumber}: ${input.reason}`,
+    );
+
+    const updated = await this.prisma.payment.findUniqueOrThrow({ where: { id: paymentId } });
+    return { ...this.present(updated, { replayed: false }), reversed: true };
   }
 
   /** Credits the period's paid columns and settles it once nothing is left. */

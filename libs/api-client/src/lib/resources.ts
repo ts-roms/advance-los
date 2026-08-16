@@ -387,6 +387,7 @@ export interface PaymentResponse {
   receivedAt: string;
   externalReference: string | null;
   replayed: boolean;
+  reversed?: boolean;
   allocations?: { periodNumber: number | null; type: string; amount: string }[];
   balances?: {
     principal: string;

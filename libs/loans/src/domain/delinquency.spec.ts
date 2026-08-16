@@ -247,8 +247,9 @@ describe('accrualsDue', () => {
     const first = accrualsDue([accrual({ periodNumber: 1, dueDate: date('2026-09-15') })], date('2026-09-16'));
     expect(first).toHaveLength(1);
 
+    const accrued = first[0]?.amount ?? Money.zero(PHP);
     const second = accrualsDue(
-      [accrual({ periodNumber: 1, dueDate: date('2026-09-15'), accrued: first[0]!.amount })],
+      [accrual({ periodNumber: 1, dueDate: date('2026-09-15'), accrued })],
       date('2026-09-17'),
     );
     expect(second).toEqual([]);

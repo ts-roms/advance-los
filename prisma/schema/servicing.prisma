@@ -1,0 +1,58 @@
+/// The record of a daily servicing pass.
+///
+/// Two jobs at once. It is the *lock* — the unique key on `runDate` means only
+/// one worker can claim a given day, so replicas cannot race on the same loans.
+/// And it is the *log* — an operator asking "did last night's run happen, and
+/// what did it do?" has somewhere to look other than a log aggregator.
+///
+/// Not append-only: a run legitimately transitions IN_PROGRESS → COMPLETED as
+/// it finishes, and a crashed run is taken over rather than left forever.
+
+enum ServicingRunStatus {
+  IN_PROGRESS
+  COMPLETED
+  /// Threw before finishing. The next attempt may take it over.
+  FAILED
+
+  @@map("servicing_run_status")
+}
+
+model ServicingRun {
+  id String @id @default(uuid(7))
+
+  /// The business date aged to, not the date the job happened to run. A pass
+  /// that missed a night and is replayed the next morning claims the night it
+  /// is repairing.
+  runDate DateTime @db.Date
+
+  status ServicingRunStatus @default(IN_PROGRESS)
+
+  /// Which process holds it. Only useful for diagnosing a stuck run — the
+  /// unique key does the actual excluding.
+  claimedBy String?
+
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+
+  /// Refreshed as the run progresses, so a stalled run is distinguishable from
+  /// a slow one and can be taken over on evidence rather than on a guess.
+  heartbeatAt DateTime @default(now())
+
+  loansExamined    Int @default(0)
+  accrualsPosted   Int @default(0)
+  penaltiesCharged Int @default(0)
+  loansInArrears   Int @default(0)
+
+  /// Loans the run could not service, with the reason. A run that reports its
+  /// failures is useful; one that reports only success is a run nobody checks.
+  failures Json?
+
+  errorMessage String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([runDate])
+  @@index([status, startedAt])
+  @@map("servicing_run")
+}

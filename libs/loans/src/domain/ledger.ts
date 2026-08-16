@@ -1,4 +1,4 @@
-import { Money, sumMoney, type CurrencyCode } from '@los/shared';
+import { Money, type CurrencyCode } from '@los/shared';
 
 /**
  * Ledger arithmetic.
@@ -159,6 +159,15 @@ export interface LedgerLine {
   type: LedgerEntryType;
   direction: LedgerDirection;
   amount: Money;
+  /**
+   * For a REVERSAL, the type of the entry it undoes.
+   *
+   * Required for the reversal to be counted at all: a reversal is the negation
+   * of something specific, and without knowing what, there is no bucket it
+   * belongs in. Callers resolve it from `reversesEntryId` against the entries
+   * they have already loaded.
+   */
+  reverses?: LedgerEntryType | null;
 }
 
 export interface DerivedBalances {
@@ -179,37 +188,62 @@ export interface DerivedBalances {
  * caused by a missed update is detectable rather than silently wrong.
  */
 export function deriveBalances(lines: readonly LedgerLine[], currency: CurrencyCode): DerivedBalances {
-  const net = (increase: LedgerEntryType[], decrease: LedgerEntryType[]): Money => {
-    const up = sumMoney(
-      lines.filter((line) => increase.includes(line.type)).map((line) => line.amount),
-      currency,
-    );
-    const down = sumMoney(
-      lines.filter((line) => decrease.includes(line.type)).map((line) => line.amount),
-      currency,
-    );
-    return up.minus(down);
+  /**
+   * What a line counts *as*, and which way it moves.
+   *
+   * A REVERSAL is not its own kind of money — it is the negation of the entry
+   * it undoes, so it belongs in that entry's bucket, moving the other way. Its
+   * `direction` already says which way; using it here is what makes the sign
+   * correct without a second table of rules to keep in step.
+   *
+   * A REVERSAL that does not say what it reverses contributes nothing rather
+   * than landing in an arbitrary bucket. `prepareEntry` refuses to build one,
+   * so this only covers rows written before that rule existed.
+   */
+  const classify = (line: LedgerLine): { type: LedgerEntryType; sign: 1 | -1 } | null => {
+    const type = line.type === LedgerEntryType.REVERSAL ? line.reverses : line.type;
+    if (!type) return null;
+    return { type, sign: line.direction === 'DEBIT' ? 1 : -1 };
   };
 
-  const principalBalance = net(
-    [LedgerEntryType.DISBURSEMENT],
-    [LedgerEntryType.PRINCIPAL_PAYMENT, LedgerEntryType.WRITE_OFF],
-  );
+  /**
+   * Sums a bucket, taking each line's direction as its sign.
+   *
+   * Direction is load-bearing rather than decorative: DEBIT increases what the
+   * borrower owes and CREDIT reduces it, which is exactly what the column has
+   * always documented. Encoding the same fact a second time as increase/decrease
+   * lists meant a reversal — the one entry whose direction is the opposite of
+   * its type's usual one — was silently counted the wrong way.
+   */
+  const bucket = (types: readonly LedgerEntryType[]): Money =>
+    lines.reduce((total, line) => {
+      const classified = classify(line);
+      if (!classified || !types.includes(classified.type)) return total;
+      return classified.sign === 1 ? total.plus(line.amount) : total.minus(line.amount);
+    }, Money.zero(currency));
 
-  const interestBalance = net(
-    [LedgerEntryType.INTEREST_ACCRUAL],
-    [LedgerEntryType.INTEREST_PAYMENT],
-  );
+  const principalBalance = bucket([
+    LedgerEntryType.DISBURSEMENT,
+    LedgerEntryType.PRINCIPAL_PAYMENT,
+    LedgerEntryType.WRITE_OFF,
+  ]);
 
-  const feeBalance = net([LedgerEntryType.FEE_CHARGE], [LedgerEntryType.FEE_PAYMENT]);
+  const interestBalance = bucket([
+    LedgerEntryType.INTEREST_ACCRUAL,
+    LedgerEntryType.INTEREST_PAYMENT,
+  ]);
 
-  const penaltyBalance = net(
-    [LedgerEntryType.PENALTY_CHARGE],
-    [LedgerEntryType.PENALTY_PAYMENT, LedgerEntryType.PENALTY_WAIVER],
-  );
+  const feeBalance = bucket([LedgerEntryType.FEE_CHARGE, LedgerEntryType.FEE_PAYMENT]);
+
+  const penaltyBalance = bucket([
+    LedgerEntryType.PENALTY_CHARGE,
+    LedgerEntryType.PENALTY_PAYMENT,
+    LedgerEntryType.PENALTY_WAIVER,
+  ]);
 
   // Only actual receipts. A waiver or a write-off reduces what is owed without
   // any money arriving, and counting either here would overstate collections.
+  // A reversed receipt subtracts, because the money did not arrive after all.
   const RECEIPTS: readonly LedgerEntryType[] = [
     LedgerEntryType.PRINCIPAL_PAYMENT,
     LedgerEntryType.INTEREST_PAYMENT,
@@ -217,10 +251,13 @@ export function deriveBalances(lines: readonly LedgerLine[], currency: CurrencyC
     LedgerEntryType.PENALTY_PAYMENT,
   ];
 
-  const totalPaid = sumMoney(
-    lines.filter((line) => RECEIPTS.includes(line.type)).map((line) => line.amount),
-    currency,
-  );
+  const totalPaid = lines.reduce((total, line) => {
+    const classified = classify(line);
+    if (!classified || !RECEIPTS.includes(classified.type)) return total;
+    // Inverted against the balance buckets: a receipt is a CREDIT and *adds* to
+    // what has been collected, while it *reduces* what is owed.
+    return classified.sign === -1 ? total.plus(line.amount) : total.minus(line.amount);
+  }, Money.zero(currency));
 
   return {
     principalBalance,

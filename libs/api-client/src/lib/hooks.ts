@@ -550,6 +550,25 @@ export function usePublishVersion(versionId: string) {
   });
 }
 
+export function useReversePayment(loanId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+
+  return useMutation<PaymentResponse, RequestError, { paymentId: string; reason: string }>({
+    mutationFn: ({ paymentId, reason }) =>
+      client.post<PaymentResponse>(`/api/v1/payments/${paymentId}/reverse`, { reason }),
+    // Never retried automatically. Reversing takes money back off a borrower's
+    // account, and the API treats a repeat as a retry rather than refusing it,
+    // so a silent retry would hide a failure worth seeing.
+    retry: false,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.loan(loanId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.loanPayments(loanId) });
+      void queryClient.invalidateQueries({ queryKey: ['loans'] });
+    },
+  });
+}
+
 export function useCustomerSearch(term: string): UseQueryResult<{ items: CustomerResponse[] }, RequestError> {
   const client = useApiClient();
   return useQuery({

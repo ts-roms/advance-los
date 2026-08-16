@@ -24,6 +24,7 @@ import {
 import type { CurrencyCode } from '@los/shared';
 import { ArrowLeft } from 'lucide-react';
 import { ServicingActions } from './servicing-actions';
+import { ReceiptRow } from './receipt-row';
 
 export default function LoanDetailPage() {
   const params = useParams<{ id: string }>();
@@ -235,32 +236,18 @@ export default function LoanDetailPage() {
                   <TableHead numeric>Applied</TableHead>
                   <TableHead numeric>Unapplied</TableHead>
                   <TableHead>Reference</TableHead>
+                  <TableHead>Status</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {payments.data.map((payment) => (
-                  <TableRow key={payment.id}>
-                    <TableCell className="font-medium">{payment.receiptNumber}</TableCell>
-                    <TableCell className="text-muted-foreground">{payment.receivedAt}</TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {payment.method.toLowerCase().replace(/_/g, ' ')}
-                    </TableCell>
-                    <TableCell numeric>
-                      <MoneyDisplay value={{ amount: payment.amount, currency }} display="none" />
-                    </TableCell>
-                    <TableCell numeric>
-                      <MoneyDisplay value={{ amount: payment.appliedAmount, currency }} display="none" />
-                    </TableCell>
-                    <TableCell numeric className={payment.unappliedAmount !== '0' ? 'font-medium' : ''}>
-                      <MoneyDisplay
-                        value={{ amount: payment.unappliedAmount, currency }}
-                        display="none"
-                      />
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {payment.externalReference ?? '—'}
-                    </TableCell>
-                  </TableRow>
+                  <ReceiptRow
+                    key={payment.id}
+                    payment={payment}
+                    loanId={account.id}
+                    currency={currency}
+                    canReverse={permissions.includes('payment.reverse')}
+                  />
                 ))}
               </TableBody>
             </Table>
