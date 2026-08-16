@@ -80,12 +80,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
     // the caller's problem and it has a specific, actionable message, so it must
     // not fall through to a generic 500 telling them something went wrong on our
     // side.
-    const quoteError = this.asQuoteError(exception);
-    if (quoteError) {
+    const domainError = this.asDomainError(exception);
+    if (domainError) {
       return {
         statusCode: HttpStatus.UNPROCESSABLE_ENTITY,
-        code: quoteError.code,
-        message: quoteError.message,
+        code: domainError.code,
+        message: domainError.message,
         traceId,
         timestamp,
         path,
@@ -190,11 +190,27 @@ export class HttpExceptionFilter implements ExceptionFilter {
     return { message: typeof raw === 'string' ? raw : fallback };
   }
 
-  /** Structural match, so the filter need not import the products library. */
-  private asQuoteError(exception: unknown): { code: string; message: string } | null {
+  /**
+   * Domain errors that describe something the caller can fix.
+   *
+   * Matched structurally by `name`, so the filter need not import the libraries
+   * that raise them — and so a new bounded context can join the list without
+   * this file depending on it.
+   *
+   * `AffordabilityError` was missing here, and the effect was worth writing
+   * down: assessing a file whose income had not been verified returned "Something
+   * went wrong on our side. Please try again." The caller's actual problem —
+   * verify an income source first — was in the server log and nowhere the
+   * analyst could see, and retrying, as instructed, could never work.
+   */
+  private asDomainError(exception: unknown): { code: string; message: string } | null {
     if (typeof exception !== 'object' || exception === null) return null;
+
     const candidate = exception as { name?: unknown; code?: unknown; message?: unknown };
-    if (candidate.name !== 'QuoteError') return null;
+    const named = ['QuoteError', 'AffordabilityError'];
+
+    if (typeof candidate.name !== 'string' || !named.includes(candidate.name)) return null;
+
     return {
       code: typeof candidate.code === 'string' ? candidate.code : 'VALIDATION_ERROR',
       message: typeof candidate.message === 'string' ? candidate.message : 'Invalid request.',
