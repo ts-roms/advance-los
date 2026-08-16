@@ -6,6 +6,10 @@ credit-scoring sessions.
 
 ## Read these first
 
+- **The brief.** It is not in this repository — it lives with the owner, and a
+  local copy at `ORIGINAL_PROMPT.md` is gitignored. Ask for it before planning
+  anything substantial. "What is unbuilt" can be derived from the code; "what
+  was asked for" cannot.
 - [`docs/architecture/README.md`](architecture/README.md) — the eight ADRs. Read
   0004 (product versioning), 0005 (append-only) and 0008 (the ledger is the
   authority) before touching anything financial.
@@ -171,90 +175,112 @@ change those products' rule configuration so the absence of a bureau fact is not
 itself a referral. Leaving it produces a manual review queue containing every
 personal loan ever submitted.
 
-## What is not built
+## Declared-but-unbuilt capabilities
 
-- **The outbox exists in `platform.prisma` and nowhere in code.** No domain
-  events are published; Kafka is not wired.
-- **Collateral**: five schema models, no feature. All four `COLLATERAL_*`
-  permissions are unimplemented.
-- **KYC**: `libs/kyc` exists but all four `KYC_*` permissions have no endpoint.
-- **Reporting**: nothing behind `REPORT_READ` / `REPORT_EXPORT`.
-- **Restructuring and write-off**: permissions and ledger types exist, no flow.
-- **Credit policy versions**: `PolicyVersion` is in the schema and
-  `POLICY_READ` / `POLICY_UPDATE` / `POLICY_APPROVE` have no endpoint. It was
-  left out of the administration session deliberately — it is a different thing
-  from the five entities administered there, being an immutable snapshot that
-  decisions reference rather than a record that gets edited. `AdminChangeRequest`
-  would extend to it cleanly if that turns out to be wrong.
-
-To regenerate the list of declared-but-unbuilt capabilities:
+One useful signal, though not a complete one — see the caveat in the next
+section. To regenerate it:
 
 ```bash
 grep -rhoP "PERMISSIONS\.\w+" libs/*/src/presentation/*.ts | sed 's/PERMISSIONS\.//' | sort -u > /tmp/used.txt && awk '/^export const PERMISSIONS/,/^\} as const/' libs/permissions/src/lib/catalogue.ts | grep -oP "^  \K[A-Z_]+(?=:)" | sort -u | comm -23 - /tmp/used.txt
 ```
 
 That command currently returns **24 permissions**, down from 31 before the
-administration session.
+administration session. Each one is a capability the guards can check, the role
+model already grants, and no endpoint implements.
 
-## What is left, and a suggested order
+## The brief, and where we are against it
 
-There has never been a roadmap in this repository. "Phase" appears in three
-incidental code comments and nowhere else, so the ordering below is a
-recommendation with its reasoning attached, not a plan anybody has agreed to.
-Disagree with it freely; the reasoning is the useful part.
+**The requirements document is not in this repository.** It is held by the owner
+and kept out of version control deliberately; a local copy sits at
+`ORIGINAL_PROMPT.md`, which `.gitignore` excludes. Ask for it before planning
+anything substantial — the section numbers referenced below (§) are its.
 
-### 1. Credit bureau integration
+This matters more than it sounds. An earlier version of this section proposed an
+ordering derived from *permissions declared but not implemented*. That method is
+sound as far as it goes and it is blind to anything without a permission
+attached, which turned out to be seven of the twelve real gaps: Redis, OTP, MFA
+enrolment, notification delivery, Kafka, OpenSearch, and the frontend stack
+deviations below. Do not plan from the permission catalogue alone.
 
-`CREDIT_BUREAU_INQUIRE`, and the `creditScore` and `fraudRisk` facts.
+The brief sets its own phases (§36). Measured against them:
 
-Not merely the next feature — the one that unblocks the product. `PL-STD` has
-rules on both facts, rules fail closed, and so **every personal loan application
-refers to manual review and always has**. `SL-STD` has no bureau-dependent rules
-and does reach `APPROVE`, which is why the seeded salary loans disbursed and
-nobody noticed. Until this lands, automated decisioning works on one product out
-of five.
+| Phase | Scope | State |
+|---|---|---|
+| 1 | Nx, Next.js, shadcn/ui, Tailwind, NestJS, Postgres, Prisma, auth, customer, products, applications, documents | Built, with **frontend deviations** and no collateral step |
+| 2 | Credit, affordability, decision engine, approval workflow, Temporal | Built. Decision engine cannot reach APPROVE without bureau facts |
+| 3 | Contracts, eSignature, disbursement, loan accounts, amortisation, payments | Built |
+| 4 | Collections, notifications, reporting, audit, analytics | Collections and audit built. **Notifications, reporting and analytics missing** |
+| 5 | AI/ML, fraud, automation, Kafka, OpenSearch, integrations | Advisory scoring built. **Everything else missing** |
 
-Same shape as `PaymentProvider` and `ScoringProvider`: a port, a real
-development implementation, bound by configuration.
+So the honest position is: phases 1–3 substantially done, phase 4 half done,
+phase 5 barely started — plus unfinished business inside phase 1.
 
-### 2. KYC review
+### Unfinished phase 1
 
-Four `KYC_*` permissions, against a `libs/kyc` that exists and exports nothing
-useful.
+- **Collateral** (§15, §16, and step 6 of the §7 wizard). Five schema models, no
+  feature. This is not a late-stage item: housing, auto and motorcycle all set
+  `requiresCollateral`, and `maxLoanToValueRatio` is a configured threshold that
+  nothing computes against — `loanToValueRatio` on `CreditAssessment` is always
+  null. Three of five products are incomplete without it.
+- **OTP verification** (§5). Not implemented anywhere.
+- The frontend deviations recorded below.
 
-Assessment hard-gates on `kycStatus === 'VERIFIED'` and cannot be configured
-around, which is correct. But the only way to reach that state today is a bulk
-development action on the customer controller, openly documented as interim.
-A regulated gate whose only door is a dev shortcut is worth closing early.
+### Blocking phase 2
 
-### 3. An integration test suite
+- **Credit bureau** (§9, §10 — `creditScore`, `fraudRisk`). `PL-STD` carries
+  rules on both facts and rules fail closed, so **every personal loan
+  application refers to manual review and always has**. `SL-STD` has no
+  bureau-dependent rules and does reach `APPROVE`, which is why the seeded
+  salary loans disbursed and nobody noticed. Automated decisioning currently
+  works on one product out of five. Same shape as `PaymentProvider` and
+  `ScoringProvider`: a port, a real development implementation, bound by
+  configuration.
+- **KYC review** (§5, §12). `libs/kyc` exists and exports nothing useful. The
+  assessment hard-gates on `kycStatus === 'VERIFIED'` and cannot be configured
+  around, which is right — but the only door to that state is a bulk
+  development action on the customer controller, documented as interim. A
+  regulated gate whose only door is a dev shortcut is worth closing early.
 
-Not a feature, and probably the highest-leverage item here.
+### Phase 4 remainder
 
-Every end-to-end check in the last two sessions — the maker-checker cycle,
-baseline drift, the advisory overlay, reproducing a stored score — was done with
-throwaway shell scripts that no longer exist. The unit tests are good and cover
-the pure logic well; nothing exercises the API against a real database in CI.
-ADR-0005 already anticipates the shape ("a per-test transaction that is rolled
-back, or a database that is dropped and recreated"), which suggests this was
-intended and never built.
+- **Notifications** (§21). Templates and a `Notification` table exist; nothing
+  sends anything. No `libs/notifications`.
+- **Reporting and analytics** (§28). No dashboard, no queues beyond the work
+  queue, nothing behind `REPORT_READ` / `REPORT_EXPORT`.
 
-The cost of not having it is paid every session, in hand-driving origination to
-test one thing downstream of it.
+### Phase 5
 
-### 4. Collateral
+- **Fraud** (§11). No lib. The `fraudRisk` fact the decision engine already
+  reads has no producer.
+- **Python ML service** (§11 — FastAPI, XGBoost, scikit-learn, MLflow). The port
+  exists and is honoured; the service does not. The current scorer is an
+  in-process TypeScript scorecard, and its limits are described above.
+- **Kafka and the outbox** (§26). `OutboxEvent` is in `platform.prisma` and
+  nowhere in code. The container runs and nothing connects to it.
+- **OpenSearch** (§27). Same: container runs, one env reference, no code.
 
-Four `COLLATERAL_*` permissions against five schema models and no feature.
+### Cross-cutting, and not in any phase
 
-The largest genuinely new surface left. Housing and auto both set
-`requiresCollateral`, so those two products are incomplete without it, and
-`maxLoanToValueRatio` is a threshold nothing currently computes against.
+- **Redis is not used** (§25). Three references, all in environment validation.
+  Rate limiting is `ThrottlerModule`'s in-memory store, so it resets on deploy
+  and does not hold across instances — a security control the brief asks for
+  that the deployment does not actually have. No caching, no OTP state, no
+  distributed locks.
+- **MFA is declared, not built** (§22). `@RequireMfa()` and
+  `StaffUser.mfaEnrolledAt` exist; there is no enrolment or challenge flow, so
+  the decorator can only ever refuse.
+- **No integration tests.** Every end-to-end check across recent sessions was a
+  throwaway shell script. Unit coverage of pure logic is good; nothing exercises
+  the API against a real database in CI. ADR-0005 already describes the shape
+  such tests need, which suggests they were intended. The cost is paid every
+  session, hand-driving origination to test one thing downstream of it.
 
-### Then, in no particular order
+### Smaller gaps, no claimed order
 
-- **Credit policy versions** (3 `POLICY_*`). `AdminChangeRequest` extends to it
-  cleanly if that is the shape wanted.
-- **Reporting** (2 `REPORT_*`). Nothing exists.
+- **Credit policy versions** (`POLICY_*`, §10 "support policy versions").
+  `PolicyVersion` is in the schema and `DecisionRecord.policyVersionId` is never
+  populated, so a decision records the product version it ran under but not the
+  policy version. `AdminChangeRequest` extends to it cleanly.
 - **Approval delegation and condition waiver** (`APPROVAL_DELEGATE`,
   `APPROVAL_WAIVE_CONDITION`). The matrix already carries the escalation
   columns. Related: role assignments are administered unscoped, and
@@ -262,20 +288,54 @@ The largest genuinely new surface left. Housing and auto both set
 - **Queue management** (`APPLICATION_ASSIGN`, `APPLICATION_CANCEL`). The queue
   displays assignment and cannot change it.
 - **Credit override** (`CREDIT_OVERRIDE`). `DecisionSource.OVERRIDE` exists and
-  nothing writes it, so a human contradicting the engine is currently
-  unrecordable.
+  nothing writes it, so a human contradicting the engine is unrecordable — the
+  one category of decision most worth reviewing is the one that cannot be
+  represented.
 - **Sensitive customer data and suspension** (`CUSTOMER_READ_SENSITIVE`,
-  `CUSTOMER_SUSPEND`). Both on the high-risk list.
-- **Disbursement read and prepare**. Only `DISBURSEMENT_RELEASE` is wired.
-- **The outbox.** It exists in `platform.prisma` and nowhere in code; no domain
-  events are published and Kafka is not connected.
+  `CUSTOMER_SUSPEND`). Both high-risk.
+- **Disbursement read and prepare.** Only `DISBURSEMENT_RELEASE` is wired, so
+  the two-step prepare/release the permission model describes collapses to one.
 - **Restructuring and write-off.** Permissions and ledger entry types exist, no
-  flow does.
+  flow.
+- **Construction loans and tranche disbursement** (§15).
+  `allowsTrancheDisbursement` is a flag with no behaviour.
+- **Dealer management** (§16). `disburseToDealer` is a flag; there is no dealer
+  entity, quotation or dealer-level reporting.
 
-### Carried over from the sessions above
+## Deviations from the brief, on the record
+
+These are places the code and the brief disagree. Each may well be the right
+call; none of them had been written down, which is the problem.
+
+- **`admin-web` was deleted** (`106e332`). §31 lists it as an application and
+  §29 requires an admin portal. Administration now lives at `/admin` inside
+  `staff-web`. The reasoning — `ADMIN` is a staff role, not a different kind of
+  user, and the split cost a duplicate shell and a session cookie shared across
+  ports — is good, and the admin portal's *functionality* exists. But the
+  structure differs from the brief and somebody should confirm that is accepted.
+- **React Hook Form and Zod resolvers are unused.** §2 names React Hook Form
+  explicitly. `react-hook-form` and `@hookform/resolvers` are in `package.json`
+  and imported in no source file; every form in the repo uses `useState`,
+  including the administration screens. Zod is used, but for environment and API
+  validation rather than forms.
+- **TanStack Table is unused.** §2 names it; there is no `DataTable` component
+  and tables are hand-rolled from the `Table` primitive.
+- **shadcn/ui is half-adopted.** §2 makes it the primary component system and
+  says not to build an unrelated custom library in its place. `libs/ui` is
+  shadcn-flavoured — Radix, `cva`, `cn` — but has 9 components against the 26
+  §2 lists. Missing: Combobox, DatePicker, Dialog, Drawer, Sheet, Tabs,
+  DataTable, Toast, FileUploader, DocumentViewer, StatusBadge, LoanAmountInput,
+  ApprovalTimeline. Their dependencies are installed and imported nowhere:
+  `cmdk`, `vaul`, `sonner`, `react-day-picker`, `input-otp`, `recharts`,
+  `embla-carousel-react`, `next-themes`. Somebody installed the set and stopped.
+  The absence of `Dialog` is why administration uses expanding table rows rather
+  than modals, and the absence of `Toast` is why nothing confirms an action
+  outside the panel that triggered it.
+
+### Carried over from recent sessions
 
 - **Calibrate the scorecard, or replace it.** Its numbers are an ordering, not
-  probabilities, until someone fits them against observed outcomes.
+  probabilities, until somebody fits them against observed outcomes.
 - **Decide whether maker-checker on every administrative change is too slow.**
   Suspending a compromised account currently waits for a second person. The
   narrower rule is a small change; the mechanism is already per-entity.
