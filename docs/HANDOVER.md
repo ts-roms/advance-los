@@ -98,6 +98,32 @@ Three decisions taken while building, any of which is reasonable to revisit:
   would silently revoke an administered grant, which is the same mistake the
   product seed made with `status: 'ACTIVE'`.
 
+### The admin theme, as built
+
+Light Able (Phoenixcoded), finance dashboard:
+<https://html.phoenixcoded.net/light-able/bootstrap/default/dashboard/finance.html>
+
+**Take the theme and feel from it. Do not take its code.** The template is
+Bootstrap; this workspace is Tailwind v4 with a CSS-first `@theme` and oklch
+tokens, and `libs/ui` already provides Button, Card, Table, Badge, Select,
+FormField, Timeline, MoneyDisplay and the rest. Importing Bootstrap would put
+two conflicting design systems in one page and undo the work in `libs/ui`.
+
+What was taken: **a left sidebar with grouped navigation**, applied to the whole
+staff portal rather than only to `/admin` — administration is not a separate
+application any more, so a sidebar for one is a sidebar for both. Three groups
+(Lending, Administration, Oversight), each item hidden unless the session holds
+one of its permissions, and an empty group disappears with its items. It
+collapses to a drawer below `lg`.
+
+What was ignored: its demo content is a consumer banking dashboard — cards,
+quick transfers, spend-by-category. None of that is this product.
+
+Still worth borrowing if someone builds an administration overview screen:
+its **card-dense composition** — summary tiles across the top, a wide primary
+panel, supporting panels beside it. There is no such screen yet; administration
+opens on whichever section the user can see.
+
 ## Credit scoring, and its limits
 
 Built in the scoring session, following `PaymentProvider`'s shape: the port is
@@ -145,33 +171,7 @@ change those products' rule configuration so the absence of a bureau fact is not
 itself a referral. Leaving it produces a manual review queue containing every
 personal loan ever submitted.
 
-#### The admin theme, as built
-
-Light Able (Phoenixcoded), finance dashboard:
-<https://html.phoenixcoded.net/light-able/bootstrap/default/dashboard/finance.html>
-
-**Take the theme and feel from it. Do not take its code.** The template is
-Bootstrap; this workspace is Tailwind v4 with a CSS-first `@theme` and oklch
-tokens, and `libs/ui` already provides Button, Card, Table, Badge, Select,
-FormField, Timeline, MoneyDisplay and the rest. Importing Bootstrap would put
-two conflicting design systems in one page and undo the work in `libs/ui`.
-
-What was taken: **a left sidebar with grouped navigation**, applied to the whole
-staff portal rather than only to `/admin` — administration is not a separate
-application any more, so a sidebar for one is a sidebar for both. Three groups
-(Lending, Administration, Oversight), each item hidden unless the session holds
-one of its permissions, and an empty group disappears with its items. It
-collapses to a drawer below `lg`.
-
-What was ignored: its demo content is a consumer banking dashboard — cards,
-quick transfers, spend-by-category. None of that is this product.
-
-Still worth borrowing if someone builds an administration overview screen:
-its **card-dense composition** — summary tiles across the top, a wide primary
-panel, supporting panels beside it. There is no such screen yet; administration
-opens on whichever section the user can see.
-
-### Known gaps beyond those
+## What is not built
 
 - **The outbox exists in `platform.prisma` and nowhere in code.** No domain
   events are published; Kafka is not wired.
@@ -192,6 +192,93 @@ To regenerate the list of declared-but-unbuilt capabilities:
 ```bash
 grep -rhoP "PERMISSIONS\.\w+" libs/*/src/presentation/*.ts | sed 's/PERMISSIONS\.//' | sort -u > /tmp/used.txt && awk '/^export const PERMISSIONS/,/^\} as const/' libs/permissions/src/lib/catalogue.ts | grep -oP "^  \K[A-Z_]+(?=:)" | sort -u | comm -23 - /tmp/used.txt
 ```
+
+That command currently returns **24 permissions**, down from 31 before the
+administration session.
+
+## What is left, and a suggested order
+
+There has never been a roadmap in this repository. "Phase" appears in three
+incidental code comments and nowhere else, so the ordering below is a
+recommendation with its reasoning attached, not a plan anybody has agreed to.
+Disagree with it freely; the reasoning is the useful part.
+
+### 1. Credit bureau integration
+
+`CREDIT_BUREAU_INQUIRE`, and the `creditScore` and `fraudRisk` facts.
+
+Not merely the next feature — the one that unblocks the product. `PL-STD` has
+rules on both facts, rules fail closed, and so **every personal loan application
+refers to manual review and always has**. `SL-STD` has no bureau-dependent rules
+and does reach `APPROVE`, which is why the seeded salary loans disbursed and
+nobody noticed. Until this lands, automated decisioning works on one product out
+of five.
+
+Same shape as `PaymentProvider` and `ScoringProvider`: a port, a real
+development implementation, bound by configuration.
+
+### 2. KYC review
+
+Four `KYC_*` permissions, against a `libs/kyc` that exists and exports nothing
+useful.
+
+Assessment hard-gates on `kycStatus === 'VERIFIED'` and cannot be configured
+around, which is correct. But the only way to reach that state today is a bulk
+development action on the customer controller, openly documented as interim.
+A regulated gate whose only door is a dev shortcut is worth closing early.
+
+### 3. An integration test suite
+
+Not a feature, and probably the highest-leverage item here.
+
+Every end-to-end check in the last two sessions — the maker-checker cycle,
+baseline drift, the advisory overlay, reproducing a stored score — was done with
+throwaway shell scripts that no longer exist. The unit tests are good and cover
+the pure logic well; nothing exercises the API against a real database in CI.
+ADR-0005 already anticipates the shape ("a per-test transaction that is rolled
+back, or a database that is dropped and recreated"), which suggests this was
+intended and never built.
+
+The cost of not having it is paid every session, in hand-driving origination to
+test one thing downstream of it.
+
+### 4. Collateral
+
+Four `COLLATERAL_*` permissions against five schema models and no feature.
+
+The largest genuinely new surface left. Housing and auto both set
+`requiresCollateral`, so those two products are incomplete without it, and
+`maxLoanToValueRatio` is a threshold nothing currently computes against.
+
+### Then, in no particular order
+
+- **Credit policy versions** (3 `POLICY_*`). `AdminChangeRequest` extends to it
+  cleanly if that is the shape wanted.
+- **Reporting** (2 `REPORT_*`). Nothing exists.
+- **Approval delegation and condition waiver** (`APPROVAL_DELEGATE`,
+  `APPROVAL_WAIVE_CONDITION`). The matrix already carries the escalation
+  columns. Related: role assignments are administered unscoped, and
+  time-bounded delegation is probably the same feature.
+- **Queue management** (`APPLICATION_ASSIGN`, `APPLICATION_CANCEL`). The queue
+  displays assignment and cannot change it.
+- **Credit override** (`CREDIT_OVERRIDE`). `DecisionSource.OVERRIDE` exists and
+  nothing writes it, so a human contradicting the engine is currently
+  unrecordable.
+- **Sensitive customer data and suspension** (`CUSTOMER_READ_SENSITIVE`,
+  `CUSTOMER_SUSPEND`). Both on the high-risk list.
+- **Disbursement read and prepare**. Only `DISBURSEMENT_RELEASE` is wired.
+- **The outbox.** It exists in `platform.prisma` and nowhere in code; no domain
+  events are published and Kafka is not connected.
+- **Restructuring and write-off.** Permissions and ledger entry types exist, no
+  flow does.
+
+### Carried over from the sessions above
+
+- **Calibrate the scorecard, or replace it.** Its numbers are an ordering, not
+  probabilities, until someone fits them against observed outcomes.
+- **Decide whether maker-checker on every administrative change is too slow.**
+  Suspending a compromised account currently waits for a second person. The
+  narrower rule is a small change; the mechanism is already per-entity.
 
 ## One decision needed from the business
 
