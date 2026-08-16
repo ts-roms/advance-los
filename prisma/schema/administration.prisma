@@ -1,0 +1,133 @@
+// =============================================================================
+// Administrative change control
+//
+// Every change to platform configuration — staff, roles, branches, approval
+// authority, notification templates — is proposed as a row here and applied by
+// somebody other than its author.
+//
+// The alternative, letting an administrator write directly to `staff_user` and
+// `role_permission`, makes one account the whole control. Whoever holds
+// `role.manage` could grant themselves `disbursement.release`, pay out a loan
+// and remove the grant again, and the only trace would be three audit rows
+// describing three individually unremarkable acts. Requiring a second person
+// between the intent and the write is what stops that being one person's
+// decision, and it is the same reason a product version is published by
+// somebody other than its drafter (ADR-0004).
+//
+// One table rather than a draft column on each entity. The five administered
+// entities have nothing in common structurally, but the *lifecycle* is
+// identical, and a single table means one approval queue, one audit story and
+// one place where the rule "not the author" is enforced — rather than five
+// implementations that drift apart.
+// =============================================================================
+
+enum AdminChangeStatus {
+  DRAFT
+  PENDING_APPROVAL
+  /// Approved and written through to the target entity.
+  APPLIED
+  REJECTED
+  /// Withdrawn by its author before a decision.
+  WITHDRAWN
+
+  @@map("admin_change_status")
+}
+
+/// Which configuration the request targets.
+///
+/// An enum rather than a free-text table name: the apply step branches on this
+/// value, and a typo'd string would mean a request that can be raised and
+/// approved but never applied.
+enum AdminChangeEntity {
+  STAFF_USER
+  ROLE
+  BRANCH
+  APPROVAL_MATRIX
+  NOTIFICATION_TEMPLATE
+
+  @@map("admin_change_entity")
+}
+
+/// There is deliberately no DELETE.
+///
+/// Configuration is retired, not removed: a branch with applications booked
+/// against it, a role somebody once held, a template a customer was sent. Each
+/// of those is deactivated through an UPDATE, which keeps the row available to
+/// every historical record that points at it. Hard deletion would either fail on
+/// a foreign key or orphan an audit trail.
+enum AdminChangeOperation {
+  CREATE
+  UPDATE
+
+  @@map("admin_change_operation")
+}
+
+model AdminChangeRequest {
+  id String @id @default(uuid(7))
+
+  /// Human-facing, e.g. `CHG-2026-000123`. Fed by a sequence for the same
+  /// reason application numbers are: two requests sharing a reference is a
+  /// defect that surfaces in a conversation, not in a test.
+  reference String @unique
+
+  entity    AdminChangeEntity
+  operation AdminChangeOperation
+
+  /// Null for CREATE — the row does not exist yet.
+  targetId String?
+
+  /// What the target is called, captured when the request is raised.
+  ///
+  /// Denormalised on purpose: the queue has to be readable, and a request whose
+  /// target was renamed (or whose CREATE never landed) still needs to say what
+  /// it was about.
+  targetLabel String
+
+  status AdminChangeStatus @default(DRAFT)
+
+  /// The proposed field values, validated when drafted and again when applied.
+  proposed Json
+
+  /// The administered fields as they stood when the request was raised.
+  ///
+  /// Null for CREATE. This is what makes the approval mean something: between
+  /// drafting and approving, the target may have moved — another request
+  /// applied, a role edited. Applying blind would silently revert whatever
+  /// happened in between, and the approver would have signed off on a diff that
+  /// is no longer the diff being made. Comparing against this snapshot turns
+  /// that into a refusal.
+  ///
+  /// It holds only the fields this surface administers, so an unrelated write
+  /// (a failed login count, a last-seen timestamp) does not invalidate a
+  /// pending request.
+  baseline Json?
+
+  /// Why. Required at draft time, not defaulted — an approval queue where every
+  /// row says nothing is a queue that gets approved without being read.
+  changeReason String
+
+  requestedByStaffId String
+  requestedAt        DateTime  @default(now())
+  submittedAt        DateTime?
+
+  decidedByStaffId String?
+  decidedAt        DateTime?
+  /// The approver's or rejecter's own words. Mandatory on rejection.
+  decisionNote     String?
+
+  /// When the write actually reached the target entity. Distinct from
+  /// `decidedAt`: approval is a decision, application is an effect, and an
+  /// incident is much easier to read when the two are separately timestamped.
+  appliedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// Drives the approval queue.
+  @@index([status, requestedAt])
+  /// Drives "is there already an open request against this row?", which is
+  /// checked before a new one is raised.
+  @@index([entity, targetId, status])
+  @@index([requestedByStaffId])
+  @@map("admin_change_request")
+}

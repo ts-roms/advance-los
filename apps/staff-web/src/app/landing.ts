@@ -15,7 +15,13 @@ export const LANDING_ROUTES: readonly { href: string; permission: string }[] = [
   { href: '/queue', permission: 'application.read' },
   { href: '/collections', permission: 'collection.read' },
   { href: '/loans', permission: 'loan.read' },
+  { href: '/admin/staff', permission: 'user.read' },
   { href: '/admin/products', permission: 'product.read' },
+  // The checker holds none of the lending permissions and none of the
+  // administrative ones — the whole point of the separation — so without this
+  // entry a Risk or Compliance officer signing in would land on a queue they
+  // cannot read. Their work is the change queue.
+  { href: '/admin/changes', permission: 'admin_change.approve' },
   { href: '/applications/new', permission: 'application.create' },
 ];
 

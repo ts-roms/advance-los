@@ -7,9 +7,10 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { CUSTOMER_ROUTE_KEY } from './customer-session.guard';
-import { hasAllPermissions, type Permission } from '@los/permissions';
+import { hasAllPermissions, hasAnyPermission, type Permission } from '@los/permissions';
 import { ApiErrorCode } from '@los/shared';
 import {
+  ANY_PERMISSION_KEY,
   MFA_REQUIRED_KEY,
   PUBLIC_ROUTE_KEY,
   REQUIRED_PERMISSIONS_KEY,
@@ -87,7 +88,17 @@ export class PermissionsGuard implements CanActivate {
       handlerAndClass,
     );
 
-    if (!required || required.length === 0) {
+    // The looser rule, for a route that serves two audiences holding
+    // deliberately disjoint permissions. Read separately so that "all of"
+    // remains what an undecorated `@RequirePermissions` means.
+    const anyOf = this.reflector.getAllAndOverride<Permission[]>(
+      ANY_PERMISSION_KEY,
+      handlerAndClass,
+    );
+
+    const declared = (required?.length ?? 0) > 0 || (anyOf?.length ?? 0) > 0;
+
+    if (!declared) {
       // A non-public route that declares no permissions is a mistake. Failing
       // closed turns it into a test failure rather than an open endpoint.
       throw new ForbiddenException({
@@ -96,7 +107,17 @@ export class PermissionsGuard implements CanActivate {
       });
     }
 
-    if (!hasAllPermissions(subject, required)) {
+    // Both are enforced when both are present: `@RequirePermissions` keeps
+    // meaning "all of these", and `@RequireAnyPermission` adds "and at least one
+    // of those" rather than replacing it.
+    if (required && required.length > 0 && !hasAllPermissions(subject, required)) {
+      throw new ForbiddenException({
+        code: ApiErrorCode.INSUFFICIENT_PERMISSION,
+        message: 'This action is not permitted.',
+      });
+    }
+
+    if (anyOf && anyOf.length > 0 && !hasAnyPermission(subject, anyOf)) {
       throw new ForbiddenException({
         code: ApiErrorCode.INSUFFICIENT_PERMISSION,
         message: 'This action is not permitted.',

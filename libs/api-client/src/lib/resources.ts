@@ -1,4 +1,12 @@
-import type { ApplicationStatus, LoanProductCategory } from '@los/shared';
+import type {
+  AdminChangeEntity,
+  AdminChangeOperation,
+  AdminChangeStatus,
+  ApplicationStatus,
+  LoanProductCategory,
+  NotificationChannel,
+  StaffStatus,
+} from '@los/shared';
 
 /**
  * Response shapes for the endpoints the portals use.
@@ -516,6 +524,189 @@ export interface SessionResponse {
   roles?: string[];
   permissions?: string[];
   branchId?: string | null;
+}
+
+// --- Administration ---------------------------------------------------------
+//
+// The directory reads and the change-control lifecycle. Note that every
+// configuration write returns an `AdminChangeDetail`, never the changed record:
+// nothing is written until a second person approves it, and a response shaped
+// like the updated entity would imply otherwise.
+
+export interface StaffRowResponse {
+  id: string;
+  employeeNo: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  status: StaffStatus;
+  branchId: string | null;
+  branchName: string | null;
+  branchCode: string | null;
+  roleCodes: string[];
+  roleNames: string[];
+}
+
+export interface StaffDetailResponse extends StaffRowResponse {
+  /** What the roles held add up to, so authority is visible before it is granted. */
+  effectivePermissions: string[];
+  mfaEnrolled: boolean;
+  lastLoginAt: string | null;
+  lockedUntil: string | null;
+  /** Whether a local password exists. Never the hash. */
+  hasLocalPassword: boolean;
+  createdAt: string;
+}
+
+export interface RoleRowResponse {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  isSystem: boolean;
+  permissions: string[];
+  assignedCount: number;
+  /** Whether the grants still match the seeded defaults. */
+  divergedFromDefault: boolean;
+  /** Segregation-of-duties conflicts this grant set creates. */
+  warnings: string[];
+}
+
+export interface PermissionCatalogueResponse {
+  groups: {
+    resource: string;
+    permissions: { code: string; action: string; highRisk: boolean; seeded: boolean }[];
+  }[];
+}
+
+export interface BranchRowResponse {
+  id: string;
+  code: string;
+  name: string;
+  isActive: boolean;
+  parentBranchId: string | null;
+  parentBranchName: string | null;
+  addressLine1: string | null;
+  addressLine2: string | null;
+  city: string | null;
+  province: string | null;
+  postalCode: string | null;
+  countryCode: string;
+  staffCount: number;
+  applicationCount: number;
+}
+
+export interface AuthorityRowResponse {
+  id: string;
+  code: string;
+  name: string;
+  productId: string | null;
+  productName: string | null;
+  branchId: string | null;
+  branchName: string | null;
+  riskGrade: string | null;
+  minAmount: string;
+  maxAmount: string | null;
+  currency: string;
+  requiredRoleCode: string;
+  stepNumber: number;
+  requiredApprovals: number;
+  allowsSelfApproval: boolean;
+  escalationHours: number | null;
+  escalationRoleCode: string | null;
+  isActive: boolean;
+}
+
+export interface TemplateRowResponse {
+  id: string;
+  code: string;
+  channel: NotificationChannel;
+  locale: string;
+  subject: string | null;
+  body: string;
+  variables: string[];
+  isActive: boolean;
+  version: number;
+  updatedAt: string;
+  /** Superseded versions, kept because a notification records the one it used. */
+  history: {
+    id: string;
+    version: number;
+    subject: string | null;
+    body: string;
+    updatedAt: string;
+  }[];
+}
+
+export interface AdminLookupsResponse {
+  branches: { id: string; code: string; name: string }[];
+  roles: { id: string; code: string; name: string; isSystem: boolean }[];
+  products: { id: string; code: string; name: string }[];
+}
+
+export interface AdminChangeRowResponse {
+  id: string;
+  reference: string;
+  entity: AdminChangeEntity;
+  operation: AdminChangeOperation;
+  targetId: string | null;
+  targetLabel: string;
+  status: AdminChangeStatus;
+  changeReason: string;
+  requestedByStaffId: string;
+  requestedByName: string | null;
+  requestedAt: string;
+  submittedAt: string | null;
+  decidedByName: string | null;
+  decidedAt: string | null;
+}
+
+export interface AdminChangeDetailResponse extends AdminChangeRowResponse {
+  proposed: Record<string, unknown>;
+  baseline: Record<string, unknown> | null;
+  /** The diff an approver reads. */
+  changes: { field: string; from: unknown; to: unknown }[];
+  /**
+   * Administered fields that moved under this request since it was raised.
+   * Non-empty means approving it would silently revert whatever changed.
+   */
+  drifted: string[];
+  /** Segregation-of-duties concerns, for a role change. */
+  warnings: string[];
+  decidedByStaffId: string | null;
+  decisionNote: string | null;
+  appliedAt: string | null;
+}
+
+export interface AuditRowResponse {
+  id: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  actorType: string;
+  actorId: string | null;
+  actorName: string | null;
+  actorRole: string | null;
+  channel: string | null;
+  ipAddress: string | null;
+  reason: string | null;
+  changedFields: string[];
+  beforeState: unknown;
+  afterState: unknown;
+  correlationId: string | null;
+  occurredAt: string;
+}
+
+export interface AuditFilters {
+  entityType?: string;
+  entityId?: string;
+  actorId?: string;
+  action?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  pageSize?: number;
 }
 
 export interface SignInResponse {

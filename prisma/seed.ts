@@ -53,6 +53,8 @@ async function seedPermissions(): Promise<void> {
 }
 
 async function seedRoles(): Promise<void> {
+  let administered = 0;
+
   for (const definition of ROLE_DEFINITIONS) {
     const role = await prisma.role.upsert({
       where: { code: definition.code },
@@ -64,6 +66,31 @@ async function seedRoles(): Promise<void> {
       },
       update: { name: definition.name, description: definition.description },
     });
+
+    /**
+     * Leave a role alone once somebody has administered it.
+     *
+     * The grant set below is the *initial* one. Administrators can change which
+     * roles hold which permissions through the admin portal — that is the point
+     * of `role.manage` — and each such change is an approved, audited
+     * `AdminChangeRequest`. Re-asserting the defaults over the top would revoke
+     * a deliberate grant on the next `pnpm setup`, silently, and the audit trail
+     * would show the change being made and nothing showing it being undone.
+     *
+     * This is the same mistake the product seed made with `status: 'ACTIVE'`,
+     * which forced retired versions back into force on re-seed. Seeding
+     * establishes a starting point; it does not get to overrule what has
+     * happened since.
+     */
+    const wasAdministered = await prisma.adminChangeRequest.findFirst({
+      where: { entity: 'ROLE', targetId: role.id, status: 'APPLIED' },
+      select: { id: true },
+    });
+
+    if (wasAdministered) {
+      administered += 1;
+      continue;
+    }
 
     // Replace the grant set wholesale: a permission removed from the catalogue
     // must be revoked, not merely left in place.
@@ -79,7 +106,12 @@ async function seedRoles(): Promise<void> {
       skipDuplicates: true,
     });
   }
-  log('roles', `${ROLE_DEFINITIONS.length} roles with their permission grants`);
+
+  log(
+    'roles',
+    `${ROLE_DEFINITIONS.length} roles with their permission grants` +
+      (administered > 0 ? ` (${administered} left as administered)` : ''),
+  );
 }
 
 const BRANCHES = [

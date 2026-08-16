@@ -50,6 +50,11 @@ assertSameUnion<Shared.KycStatus, Db.KycStatus>(true);
 assertSameUnion<Shared.DocumentStatus, Db.DocumentStatus>(true);
 assertSameUnion<Shared.ApprovalRequestStatus, Db.ApprovalRequestStatus>(true);
 assertSameUnion<Shared.ApprovalActionType, Db.ApprovalActionType>(true);
+assertSameUnion<Shared.StaffStatus, Db.StaffStatus>(true);
+assertSameUnion<Shared.NotificationChannel, Db.NotificationChannel>(true);
+assertSameUnion<Shared.AdminChangeStatus, Db.AdminChangeStatus>(true);
+assertSameUnion<Shared.AdminChangeEntity, Db.AdminChangeEntity>(true);
+assertSameUnion<Shared.AdminChangeOperation, Db.AdminChangeOperation>(true);
 
 /* eslint-enable @typescript-eslint/no-unused-expressions */
 

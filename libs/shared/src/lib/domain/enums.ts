@@ -337,3 +337,115 @@ export const ApprovalActionType = {
   COMMENT: 'COMMENT',
 } as const;
 export type ApprovalActionType = (typeof ApprovalActionType)[keyof typeof ApprovalActionType];
+
+// -----------------------------------------------------------------------------
+// Identity
+// -----------------------------------------------------------------------------
+
+export const StaffStatus = {
+  INVITED: 'INVITED',
+  ACTIVE: 'ACTIVE',
+  SUSPENDED: 'SUSPENDED',
+  DISABLED: 'DISABLED',
+} as const;
+export type StaffStatus = (typeof StaffStatus)[keyof typeof StaffStatus];
+
+export const STAFF_STATUS_PRESENTATION: Readonly<Record<StaffStatus, StatusPresentation>> = {
+  INVITED: {
+    label: 'Invited',
+    intent: StatusIntent.PENDING,
+    description: 'Account created; the person has not signed in yet.',
+  },
+  ACTIVE: { label: 'Active', intent: StatusIntent.SUCCESS, description: 'May sign in and work.' },
+  SUSPENDED: {
+    label: 'Suspended',
+    intent: StatusIntent.DANGER,
+    description: 'Sign-in blocked pending review. Reversible.',
+  },
+  DISABLED: {
+    label: 'Disabled',
+    intent: StatusIntent.NEUTRAL,
+    description: 'Left the institution. Retained so historic records stay readable.',
+  },
+};
+
+// -----------------------------------------------------------------------------
+// Notifications
+// -----------------------------------------------------------------------------
+
+export const NotificationChannel = {
+  EMAIL: 'EMAIL',
+  SMS: 'SMS',
+  PUSH: 'PUSH',
+  IN_APP: 'IN_APP',
+} as const;
+export type NotificationChannel = (typeof NotificationChannel)[keyof typeof NotificationChannel];
+
+// -----------------------------------------------------------------------------
+// Administrative change control
+//
+// Every change to platform configuration is proposed, then applied by somebody
+// other than its author. These enums drive both halves of that queue.
+// -----------------------------------------------------------------------------
+
+export const AdminChangeStatus = {
+  DRAFT: 'DRAFT',
+  PENDING_APPROVAL: 'PENDING_APPROVAL',
+  APPLIED: 'APPLIED',
+  REJECTED: 'REJECTED',
+  WITHDRAWN: 'WITHDRAWN',
+} as const;
+export type AdminChangeStatus = (typeof AdminChangeStatus)[keyof typeof AdminChangeStatus];
+
+export const ADMIN_CHANGE_STATUS_PRESENTATION: Readonly<
+  Record<AdminChangeStatus, StatusPresentation>
+> = {
+  DRAFT: {
+    label: 'Draft',
+    intent: StatusIntent.NEUTRAL,
+    description: 'Being prepared. Still editable by its author.',
+  },
+  PENDING_APPROVAL: {
+    label: 'Awaiting approval',
+    intent: StatusIntent.PENDING,
+    description: 'Frozen, waiting for someone other than its author to decide.',
+  },
+  APPLIED: {
+    label: 'Applied',
+    intent: StatusIntent.SUCCESS,
+    description: 'Approved and written through to the configuration.',
+  },
+  REJECTED: {
+    label: 'Rejected',
+    intent: StatusIntent.DANGER,
+    description: 'Declined by the approver. Nothing was changed.',
+  },
+  WITHDRAWN: {
+    label: 'Withdrawn',
+    intent: StatusIntent.NEUTRAL,
+    description: 'Retracted by its author before a decision.',
+  },
+};
+
+export const AdminChangeEntity = {
+  STAFF_USER: 'STAFF_USER',
+  ROLE: 'ROLE',
+  BRANCH: 'BRANCH',
+  APPROVAL_MATRIX: 'APPROVAL_MATRIX',
+  NOTIFICATION_TEMPLATE: 'NOTIFICATION_TEMPLATE',
+} as const;
+export type AdminChangeEntity = (typeof AdminChangeEntity)[keyof typeof AdminChangeEntity];
+
+export const ADMIN_CHANGE_ENTITY_LABEL: Readonly<Record<AdminChangeEntity, string>> = {
+  STAFF_USER: 'Staff member',
+  ROLE: 'Role',
+  BRANCH: 'Branch',
+  APPROVAL_MATRIX: 'Approval authority',
+  NOTIFICATION_TEMPLATE: 'Notification template',
+};
+
+export const AdminChangeOperation = {
+  CREATE: 'CREATE',
+  UPDATE: 'UPDATE',
+} as const;
+export type AdminChangeOperation = (typeof AdminChangeOperation)[keyof typeof AdminChangeOperation];

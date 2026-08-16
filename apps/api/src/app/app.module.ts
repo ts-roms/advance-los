@@ -4,7 +4,9 @@ import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TerminusModule } from '@nestjs/terminus';
 import { DatabaseModule } from '@los/database';
+import { AuditModule } from '@los/audit';
 import { AuthModule, CustomerSessionGuard, PermissionsGuard, SessionGuard } from '@los/auth';
+import { AdministrationModule } from '@los/administration';
 import { LoanProductsModule } from '@los/loan-products';
 import { LoanApplicationsModule } from '@los/loan-applications';
 import { CustomerModule } from '@los/customer';
@@ -36,6 +38,10 @@ import { HealthController } from './health.controller';
 
     TerminusModule,
     DatabaseModule,
+    // Global, like DatabaseModule: auditing is cross-cutting, and a context that
+    // has to remember to import a module before it can record what it did is a
+    // context that will eventually forget.
+    AuditModule,
     AuthModule,
     StorageModule,
     CustomerModule,
@@ -47,6 +53,7 @@ import { HealthController } from './health.controller';
     PortalModule,
     LoanProductsModule,
     LoanApplicationsModule,
+    AdministrationModule,
   ],
   controllers: [HealthController],
   providers: [

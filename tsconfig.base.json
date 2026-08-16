@@ -45,6 +45,7 @@
       "@los/customer": ["./libs/customer/src/index.ts"],
       "@los/kyc": ["./libs/kyc/src/index.ts"],
       "@los/loan-products": ["./libs/loan-products/src/index.ts"],
+      "@los/administration": ["./libs/administration/src/index.ts"],
       "@los/documents": ["./libs/documents/src/index.ts"],
       "@los/loan-applications": ["./libs/loan-applications/src/index.ts"],
       "@los/ui": ["./libs/ui/src/index.ts"],

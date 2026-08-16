@@ -28,7 +28,23 @@ import type {
   QuoteResponse,
   SessionResponse,
   SignInResponse,
+  StaffRowResponse,
+  StaffDetailResponse,
+  RoleRowResponse,
+  PermissionCatalogueResponse,
+  BranchRowResponse,
+  AuthorityRowResponse,
+  TemplateRowResponse,
+  AdminLookupsResponse,
+  AdminChangeRowResponse,
+  AdminChangeDetailResponse,
+  AuditRowResponse,
+  AuditFilters,
 } from './resources';
+import type {
+  AdminChangeEntity,
+  AdminChangeOperation,
+} from '@los/shared';
 
 const ApiClientContext = React.createContext<ApiClient | null>(null);
 
@@ -81,6 +97,18 @@ export const queryKeys = {
   portalLoans: ['portal', 'loans'] as const,
   portalLoan: (id: string) => ['portal', 'loans', id] as const,
   productVersion: (id: string) => ['admin', 'products', 'versions', id] as const,
+  adminStaff: (query: string) => ['admin', 'staff', query] as const,
+  adminStaffMember: (id: string) => ['admin', 'staff', 'detail', id] as const,
+  adminRoles: ['admin', 'roles'] as const,
+  adminPermissions: ['admin', 'permissions'] as const,
+  adminBranches: ['admin', 'branches'] as const,
+  adminAuthority: ['admin', 'authority'] as const,
+  adminTemplates: ['admin', 'templates'] as const,
+  adminLookups: ['admin', 'lookups'] as const,
+  adminChanges: (query: string) => ['admin', 'changes', query] as const,
+  adminChange: (id: string) => ['admin', 'changes', 'detail', id] as const,
+  adminAudit: (query: string) => ['admin', 'audit', query] as const,
+  adminAuditActions: ['admin', 'audit', 'actions'] as const,
 };
 
 export function useSession(): UseQueryResult<SessionResponse, RequestError> {
@@ -754,6 +782,295 @@ export function usePortalAcceptOffer(applicationId: string) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.portalApplications });
       void queryClient.invalidateQueries({ queryKey: queryKeys.portalApplication(applicationId) });
     },
+  });
+}
+
+// --- Administration ---------------------------------------------------------
+//
+// Every configuration write returns an `AdminChangeDetailResponse` rather than
+// the changed record, because nothing has changed yet: a request is raised,
+// frozen, and applied only once somebody other than its author approves it. So
+// these mutations invalidate the change queue, and only the *approval*
+// invalidates the directory it eventually touches.
+
+export function useAdminStaff(
+  filters: { q?: string; status?: string; branchId?: string; roleCode?: string; page?: number } = {},
+): UseQueryResult<PageResponse<StaffRowResponse>, RequestError> {
+  const client = useApiClient();
+  const query = toQueryString({ ...filters });
+
+  return useQuery({
+    queryKey: queryKeys.adminStaff(query),
+    queryFn: () => client.get<PageResponse<StaffRowResponse>>(`/api/v1/admin/staff${query}`),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useAdminStaffMember(
+  id: string | null,
+): UseQueryResult<StaffDetailResponse, RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.adminStaffMember(id ?? ''),
+    queryFn: () => client.get<StaffDetailResponse>(`/api/v1/admin/staff/${id}`),
+    enabled: Boolean(id),
+  });
+}
+
+export function useAdminRoles(): UseQueryResult<{ items: RoleRowResponse[] }, RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.adminRoles,
+    queryFn: () => client.get<{ items: RoleRowResponse[] }>('/api/v1/admin/roles'),
+  });
+}
+
+export function usePermissionCatalogue(): UseQueryResult<
+  PermissionCatalogueResponse,
+  RequestError
+> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.adminPermissions,
+    queryFn: () => client.get<PermissionCatalogueResponse>('/api/v1/admin/permissions'),
+    // The catalogue is compiled in. It cannot change without a deployment, and
+    // a deployment reloads the page anyway.
+    staleTime: 30 * 60_000,
+  });
+}
+
+export function useAdminBranches(): UseQueryResult<{ items: BranchRowResponse[] }, RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.adminBranches,
+    queryFn: () => client.get<{ items: BranchRowResponse[] }>('/api/v1/admin/branches'),
+  });
+}
+
+export function useAdminAuthority(): UseQueryResult<
+  { items: AuthorityRowResponse[] },
+  RequestError
+> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.adminAuthority,
+    queryFn: () => client.get<{ items: AuthorityRowResponse[] }>('/api/v1/admin/authority'),
+  });
+}
+
+export function useAdminTemplates(): UseQueryResult<
+  { items: TemplateRowResponse[] },
+  RequestError
+> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.adminTemplates,
+    queryFn: () => client.get<{ items: TemplateRowResponse[] }>('/api/v1/admin/templates'),
+  });
+}
+
+export function useAdminLookups(): UseQueryResult<AdminLookupsResponse, RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.adminLookups,
+    queryFn: () => client.get<AdminLookupsResponse>('/api/v1/admin/lookups'),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useAdminChanges(
+  filters: { status?: string; entity?: string; mine?: boolean; page?: number } = {},
+): UseQueryResult<PageResponse<AdminChangeRowResponse>, RequestError> {
+  const client = useApiClient();
+  const query = toQueryString({ ...filters, mine: filters.mine ? 'true' : undefined });
+
+  return useQuery({
+    queryKey: queryKeys.adminChanges(query),
+    queryFn: () => client.get<PageResponse<AdminChangeRowResponse>>(`/api/v1/admin/changes${query}`),
+    // A shared approval queue: another officer deciding a request should show up
+    // without a manual refresh.
+    staleTime: 15_000,
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useAdminChange(
+  id: string | null,
+): UseQueryResult<AdminChangeDetailResponse, RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.adminChange(id ?? ''),
+    queryFn: () => client.get<AdminChangeDetailResponse>(`/api/v1/admin/changes/${id}`),
+    enabled: Boolean(id),
+    // Never served stale. The drift check is recomputed on every read, and a
+    // cached "no drift" is precisely the answer that must not be trusted when
+    // somebody is about to approve on the strength of it.
+    staleTime: 0,
+  });
+}
+
+/**
+ * Invalidation after a change moves.
+ *
+ * `applied` distinguishes the two cases. Raising or submitting a request
+ * touches only the queue; approving it writes through to a configuration table,
+ * and at that point the directory, the session's own permissions, and the audit
+ * log are all potentially different.
+ */
+function useChangeMutationSuccess(options: { applied?: boolean } = {}) {
+  const queryClient = useQueryClient();
+
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: ['admin', 'changes'] });
+
+    if (options.applied) {
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'staff'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminRoles });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminBranches });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminAuthority });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminTemplates });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminLookups });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminAudit('') });
+      // An approved role change can alter the approver's own permissions, and
+      // the navigation is drawn from them.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.session });
+    }
+  };
+}
+
+export interface RaiseChangeInput {
+  entity: AdminChangeEntity;
+  operation: AdminChangeOperation;
+  targetId?: string;
+  proposed: Record<string, unknown>;
+  changeReason: string;
+}
+
+export function useRaiseChange() {
+  const client = useApiClient();
+  const onSuccess = useChangeMutationSuccess();
+
+  return useMutation<AdminChangeDetailResponse, RequestError, RaiseChangeInput>({
+    mutationFn: (input) => client.post<AdminChangeDetailResponse>('/api/v1/admin/changes', input),
+    retry: false,
+    onSuccess,
+  });
+}
+
+/**
+ * Raises a change and submits it for approval as one action.
+ *
+ * Two requests, because the API models drafting and submitting separately — a
+ * draft is editable and a submitted request is frozen, and that distinction
+ * earns its keep when somebody prepares a change over several sittings. But the
+ * common case is one person filling one form with one intent, and making them
+ * press a second button to make it visible to an approver only produces requests
+ * that sit in a queue nobody is waiting on.
+ *
+ * Not retried. A retry would raise a *second* request rather than resubmitting
+ * the first, which the one-open-per-record constraint then rejects — leaving a
+ * confusing conflict in place of the original failure.
+ */
+export function useRaiseChangeForApproval() {
+  const client = useApiClient();
+  const onSuccess = useChangeMutationSuccess();
+
+  return useMutation<AdminChangeDetailResponse, RequestError, RaiseChangeInput>({
+    mutationFn: async (input) => {
+      const created = await client.post<AdminChangeDetailResponse>('/api/v1/admin/changes', input);
+      return client.post<AdminChangeDetailResponse>(`/api/v1/admin/changes/${created.id}/submit`);
+    },
+    retry: false,
+    onSuccess,
+  });
+}
+
+export function useUpdateChange(id: string) {
+  const client = useApiClient();
+  const onSuccess = useChangeMutationSuccess();
+
+  return useMutation<
+    AdminChangeDetailResponse,
+    RequestError,
+    { proposed: Record<string, unknown>; changeReason?: string }
+  >({
+    mutationFn: (input) =>
+      client.patch<AdminChangeDetailResponse>(`/api/v1/admin/changes/${id}`, input),
+    retry: false,
+    onSuccess,
+  });
+}
+
+export function useSubmitChange(id: string) {
+  const client = useApiClient();
+  const onSuccess = useChangeMutationSuccess();
+
+  return useMutation<AdminChangeDetailResponse, RequestError, void>({
+    mutationFn: () =>
+      client.post<AdminChangeDetailResponse>(`/api/v1/admin/changes/${id}/submit`),
+    retry: false,
+    onSuccess,
+  });
+}
+
+export function useWithdrawChange(id: string) {
+  const client = useApiClient();
+  const onSuccess = useChangeMutationSuccess();
+
+  return useMutation<AdminChangeDetailResponse, RequestError, void>({
+    mutationFn: () =>
+      client.post<AdminChangeDetailResponse>(`/api/v1/admin/changes/${id}/withdraw`),
+    retry: false,
+    onSuccess,
+  });
+}
+
+export function useApproveChange(id: string) {
+  const client = useApiClient();
+  const onSuccess = useChangeMutationSuccess({ applied: true });
+
+  return useMutation<AdminChangeDetailResponse, RequestError, { note?: string }>({
+    mutationFn: (input) =>
+      client.post<AdminChangeDetailResponse>(`/api/v1/admin/changes/${id}/approve`, input),
+    // Never retried automatically. Approving writes configuration and a repeat
+    // is refused rather than absorbed, so a silent retry would hide a failure
+    // worth seeing.
+    retry: false,
+    onSuccess,
+  });
+}
+
+export function useRejectChange(id: string) {
+  const client = useApiClient();
+  const onSuccess = useChangeMutationSuccess();
+
+  return useMutation<AdminChangeDetailResponse, RequestError, { note: string }>({
+    mutationFn: (input) =>
+      client.post<AdminChangeDetailResponse>(`/api/v1/admin/changes/${id}/reject`, input),
+    retry: false,
+    onSuccess,
+  });
+}
+
+export function useAuditLog(
+  filters: AuditFilters = {},
+): UseQueryResult<PageResponse<AuditRowResponse>, RequestError> {
+  const client = useApiClient();
+  const query = toQueryString({ ...filters });
+
+  return useQuery({
+    queryKey: queryKeys.adminAudit(query),
+    queryFn: () => client.get<PageResponse<AuditRowResponse>>(`/api/v1/admin/audit${query}`),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useAuditActions(): UseQueryResult<{ items: string[] }, RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.adminAuditActions,
+    queryFn: () => client.get<{ items: string[] }>('/api/v1/admin/audit/actions'),
+    staleTime: 5 * 60_000,
   });
 }
 

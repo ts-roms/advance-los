@@ -1,7 +1,8 @@
 # Handover — what is built, what is not, and what to know
 
 Written at the end of a long session so the next one starts from evidence
-rather than from re-reading everything. Current as of commit `be643fd`.
+rather than from re-reading everything. Current as of the administration
+session.
 
 ## Read these first
 
@@ -26,7 +27,9 @@ Everything below is verified against a real PostgreSQL, not asserted:
 | Booking | Contracts, e-signature, disbursement |
 | Servicing | Append-only ledger, repayments, reversal, accrual, delinquency, penalties |
 | Collections | Cases, activity log, promises to pay, penalty waiver |
-| staff-web | Queue, application detail, servicing, collections, product configuration |
+| Administration | Staff, roles, branches, approval authority, notification templates — every change behind maker-checker |
+| Audit | Real append-only trail, written inside the transaction it describes, with a reader |
+| staff-web | Queue, application detail, servicing, collections, administration |
 | customer-web | Borrower portal and wizard (plus a static marketing page, not a priority) |
 
 ## Scope note
@@ -37,11 +40,68 @@ are configuration and must never be hard-coded into copy. Leave it as it is and
 spend the time on the application itself: the borrower portal behind sign-in,
 the staff portal, and administration.
 
+## Administration, and how it works
+
+Built in the administration session. Worth reading before changing anything in
+`libs/administration`, because the shape is not obvious from the code alone.
+
+**Every administrative change goes through maker-checker** — staff, roles,
+branches, approval authority and notification templates alike. This was a
+deliberate choice over applying it only to the high-risk changes. It has a real
+cost: suspending a compromised account needs a second person, which is slow
+exactly when speed matters. If that becomes a problem in practice, the narrower
+rule is a small change — the mechanism is already per-entity.
+
+The pieces:
+
+- **One `AdminChangeRequest` table**, not a draft column per entity. The five
+  administered entities have nothing in common structurally, but the lifecycle
+  is identical, and one table means one approval queue, one audit story and one
+  place the "not the author" rule is enforced.
+- **`ADMIN_CHANGE_APPROVE` is a new permission**, held by `RISK_OFFICER` and
+  `COMPLIANCE_OFFICER` and deliberately by nobody who holds `role.manage`. Every
+  `*_MANAGE` permission sits with the administrator, so checking a change against
+  the permission that raised it would let one account both grant
+  `disbursement.release` and bless the grant. This mirrors `PRODUCT_APPROVE`
+  sitting with Risk. Without it, only one `ADMIN` is seeded and nothing could
+  ever be approved.
+- **A baseline snapshot per request**, compared again at approval time. If the
+  target moved in between, approval is refused rather than silently reverting
+  whatever changed. Verified by editing a row in psql under a pending request.
+- **A partial unique index** enforces one open request per record, because the
+  check-then-insert in the service is a race.
+- **`libs/audit` is now real.** `AuditService.record()` takes an optional
+  transaction client and is called inside the same transaction as the change it
+  describes; it redacts a key list before writing, because `audit_log` is
+  append-only and a secret written there can never be removed by anyone.
+
+**Role assignments are administered unscoped.** `StaffRoleAssignment` carries a
+`scopeBranchId` and `effectiveFrom`/`effectiveTo`, which is what would let a
+Credit Manager cover another branch for two weeks. The admin surface grants
+roles with a null scope and no end date; the columns are untouched, so nothing
+has to change to support it later. Time-bounded delegation is closer to
+`APPROVAL_DELEGATE`, which is also unbuilt, and the two are probably one feature.
+
+Three decisions taken while building, any of which is reasonable to revisit:
+
+- **A proposal is a complete statement of the administered fields, not a patch.**
+  Callers may send a partial payload — it is merged over the baseline before
+  validation — but what is stored, diffed and approved is always the whole
+  resulting state. That is what makes the approver's diff exact.
+- **System roles are editable in their permissions but not in their code or
+  existence.** The schema comment says system roles "cannot be edited"; the
+  permission catalogue's own doc comment says administrators may change which
+  roles hold which permissions. Those conflict, and this is the reading that
+  makes the role grid worth having. The seed now leaves any role alone once an
+  `AdminChangeRequest` has been applied against it — otherwise `pnpm setup`
+  would silently revoke an administered grant, which is the same mistake the
+  product seed made with `status: 'ACTIVE'`.
+
 ## What is not built
 
-### The two tasks this handover exists for
+### The task this handover now exists for
 
-**1. AI advisory scoring.** An explicit requirement of the original brief.
+**AI advisory scoring.** An explicit requirement of the original brief.
 [ADR-0006](architecture/adr-0006-ai-is-advisory.md) sets the doctrine — models
 recommend, deterministic policy decides — and `CreditAssessment` already has the
 columns: `modelName`, `modelVersion`, `modelScore`, `modelExplanation`.
@@ -54,13 +114,7 @@ rules on the application detail screen, clearly marked advisory. It must be
 reproducible and auditable: the same inputs and the same model version must give
 the same score, and the explanation must be stored, not regenerated for display.
 
-**2. The admin surface.** Users, roles, branches, the approval authority matrix,
-and notification templates. Twelve permissions with no endpoint.
-`libs/loan-products/src/{application/product-admin.service.ts,presentation/product-admin.controller.ts}`
-is the pattern to copy, including the DRAFT → PENDING_APPROVAL → ACTIVE
-maker-checker.
-
-#### Visual reference for the admin theme
+#### The admin theme, as built
 
 Light Able (Phoenixcoded), finance dashboard:
 <https://html.phoenixcoded.net/light-able/bootstrap/default/dashboard/finance.html>
@@ -71,27 +125,20 @@ tokens, and `libs/ui` already provides Button, Card, Table, Badge, Select,
 FormField, Timeline, MoneyDisplay and the rest. Importing Bootstrap would put
 two conflicting design systems in one page and undo the work in `libs/ui`.
 
-What is worth borrowing:
+What was taken: **a left sidebar with grouped navigation**, applied to the whole
+staff portal rather than only to `/admin` — administration is not a separate
+application any more, so a sidebar for one is a sidebar for both. Three groups
+(Lending, Administration, Oversight), each item hidden unless the session holds
+one of its permissions, and an empty group disappears with its items. It
+collapses to a drawer below `lg`.
 
-- **A left sidebar with grouped navigation**, rather than the top bar the
-  portals use today. Administration has enough sections — users, roles,
-  branches, products, authority, templates — that a horizontal bar stops
-  scaling. Administration now lives inside `staff-web` under `/admin`, so this
-  is a change to `apps/staff-web/src/app/(workspace)/layout.tsx` and affects
-  every staff screen — worth deciding deliberately rather than drifting into.
-- **Card-dense dashboard composition**: summary tiles across the top, a wide
-  primary panel, supporting panels beside it.
-- **Its restraint with colour** — colour carries meaning (status, direction of
-  a figure) rather than decoration, which is already how `libs/ui` treats
-  intent.
+What was ignored: its demo content is a consumer banking dashboard — cards,
+quick transfers, spend-by-category. None of that is this product.
 
-What to ignore: its demo content is a consumer banking dashboard — cards, quick
-transfers, spend-by-category. None of that is this product. The information
-architecture should follow what an administrator actually does here.
-
-Administration is no longer a separate application, so a sidebar here is a
-sidebar for the whole staff portal. That is a bigger change than it sounds and
-should be confirmed before it is made.
+Still worth borrowing if someone builds an administration overview screen:
+its **card-dense composition** — summary tiles across the top, a wide primary
+panel, supporting panels beside it. There is no such screen yet; administration
+opens on whichever section the user can see.
 
 ### Known gaps beyond those
 
@@ -102,6 +149,12 @@ should be confirmed before it is made.
 - **KYC**: `libs/kyc` exists but all four `KYC_*` permissions have no endpoint.
 - **Reporting**: nothing behind `REPORT_READ` / `REPORT_EXPORT`.
 - **Restructuring and write-off**: permissions and ledger types exist, no flow.
+- **Credit policy versions**: `PolicyVersion` is in the schema and
+  `POLICY_READ` / `POLICY_UPDATE` / `POLICY_APPROVE` have no endpoint. It was
+  left out of the administration session deliberately — it is a different thing
+  from the five entities administered there, being an immutable snapshot that
+  decisions reference rather than a record that gets edited. `AdminChangeRequest`
+  would extend to it cleanly if that turns out to be wrong.
 
 To regenerate the list of declared-but-unbuilt capabilities:
 
@@ -129,8 +182,23 @@ in the next one.
 - **The API caches the Prisma client.** After a migration, run
   `npx prisma generate` and rebuild, or you get "property does not exist" on a
   column that plainly exists.
-- **Restart the API after every build.** `pkill` does not work on Windows here;
-  use `Get-NetTCPConnection -LocalPort 3333 ... | Stop-Process -Force`.
+- **Restart the API after every build.** `pkill` does not work on Windows here.
+  `Get-NetTCPConnection -LocalPort 3333 -State Listen` **silently matched
+  nothing** while the API was plainly still serving, so the "new" API failed to
+  bind, kept serving the old build, and a controller change appeared not to take
+  effect. Use `netstat -ano | Select-String ":3333"` to find the pid, then
+  `Stop-Process -Id <pid> -Force`, and check the port is actually free before
+  starting again.
+- **`nx serve api` prints "waiting for changes to restart" on a bind failure**
+  rather than exiting. If a change seems to have no effect, read the whole
+  serve log, not the tail.
+- **A `@Injectable` in a lib's `src/lib/` folder trips the type-import rule.**
+  The workspace switches `consistent-type-imports` off only under
+  `src/{domain,application,infrastructure,presentation}/`. In `src/lib/` lint
+  demands `import type` for a constructor-injected dependency, which erases the
+  class at runtime and leaves Nest unable to resolve it at boot. Put
+  decorator-bearing code in one of the hexagon folders — this is why
+  `AuditService` lives in `libs/audit/src/infrastructure/`.
 - **Cookies ignore the port.** This bit when administration was a separate app
   on 3002 sharing a session with staff-web on 3001. Administration has since
   been folded into staff-web, partly for that reason. It still applies between

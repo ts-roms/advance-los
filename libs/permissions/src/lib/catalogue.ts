@@ -105,6 +105,19 @@ export const PERMISSIONS = {
   ROLE_MANAGE: 'role.manage',
   BRANCH_MANAGE: 'branch.manage',
   NOTIFICATION_TEMPLATE_MANAGE: 'notification_template.manage',
+  /**
+   * Approve an administrative change request raised under one of the `*_MANAGE`
+   * permissions above.
+   *
+   * Deliberately its own capability rather than a re-use of the permission that
+   * raised the request. Every `*_MANAGE` permission sits with the administrator,
+   * so checking a change against the same permission would let the one account
+   * that can grant `disbursement.release` also be the account that approves the
+   * grant — the circularity the ADMIN role's own description rules out. This
+   * mirrors `PRODUCT_APPROVE`, which sits with the Risk Officer for the same
+   * reason, and it is held by nobody who holds `role.manage`.
+   */
+  ADMIN_CHANGE_APPROVE: 'admin_change.approve',
 
   // --- Oversight ------------------------------------------------------------
   AUDIT_READ: 'audit.read',
@@ -144,6 +157,10 @@ export const HIGH_RISK_PERMISSIONS: readonly Permission[] = [
   PERMISSIONS.LOAN_RESTRUCTURE,
   PERMISSIONS.POLICY_UPDATE,
   PERMISSIONS.ROLE_MANAGE,
+  // The moment an access change stops being a proposal and becomes the
+  // platform's configuration. If any single act in administration warrants a
+  // supervisor reading it afterwards, it is this one.
+  PERMISSIONS.ADMIN_CHANGE_APPROVE,
 ];
 
 export function isHighRisk(permission: Permission): boolean {
@@ -322,6 +339,12 @@ export const ROLE_DEFINITIONS: readonly RoleDefinition[] = [
       // permission existed but belonged to nobody, so a drafted version could
       // never be published — configuration that cannot be completed.
       P.PRODUCT_APPROVE,
+      // The checker half of administration, for the same reason: the
+      // administrator proposes a change to staff, roles, branches, authority or
+      // templates, and somebody accountable for risk puts it into effect.
+      // Without a holder outside the ADMIN role this permission would belong to
+      // nobody, and every administrative change would sit pending forever.
+      P.ADMIN_CHANGE_APPROVE,
       P.AUDIT_READ, P.REPORT_READ, P.REPORT_EXPORT,
     ],
   },
@@ -335,6 +358,12 @@ export const ROLE_DEFINITIONS: readonly RoleDefinition[] = [
       P.APPLICATION_READ, P.APPLICATION_READ_ALL_BRANCHES,
       P.KYC_READ, P.KYC_REVIEW, P.KYC_APPROVE, P.KYC_REJECT, P.KYC_OVERRIDE,
       P.DOCUMENT_READ, P.DOCUMENT_VERIFY, P.DOCUMENT_REJECT, P.DOCUMENT_DOWNLOAD,
+      // A second holder alongside the Risk Officer, and not for redundancy's
+      // sake: who holds which access is compliance's subject matter. It also
+      // means one person being on leave does not stop the platform being
+      // administered, which is the practical failure mode of a control that
+      // exactly one person can satisfy.
+      P.ADMIN_CHANGE_APPROVE,
       P.AUDIT_READ, P.REPORT_READ, P.REPORT_EXPORT,
     ],
   },

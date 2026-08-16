@@ -1,1 +1,2 @@
-export * from './lib/audit';
+export * from './infrastructure/audit.service';
+export * from './infrastructure/audit.module';

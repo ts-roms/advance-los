@@ -1,0 +1,26 @@
+{
+  "name": "@los/administration",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "name": "administration",
+    "sourceRoot": "libs/administration/src",
+    "projectType": "library",
+    "tags": [
+      "type:module",
+      "tier:2",
+      "platform:node",
+      "scope:admin"
+    ],
+    "targets": {
+      "typecheck": {
+        "executor": "nx:run-commands",
+        "options": {
+          "cwd": "libs\\administration",
+          "command": "tsc --noEmit -p tsconfig.lib.json"
+        }
+      }
+    }
+  },
+  "dependencies": {}
+}

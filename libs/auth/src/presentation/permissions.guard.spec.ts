@@ -3,6 +3,7 @@ import { ForbiddenException, UnauthorizedException, type ExecutionContext } from
 import { PERMISSIONS, ROLES, getRoleDefinition, type AuthSubject } from '@los/permissions';
 import { PermissionsGuard } from './permissions.guard';
 import {
+  ANY_PERMISSION_KEY,
   MFA_REQUIRED_KEY,
   PUBLIC_ROUTE_KEY,
   REQUIRED_PERMISSIONS_KEY,
@@ -95,6 +96,42 @@ describe('PermissionsGuard', () => {
         PERMISSIONS.DISBURSEMENT_RELEASE,
       );
     }
+  });
+
+  it('admits a caller holding any one of the listed alternatives', () => {
+    // The administrative change queue serves two audiences whose permission sets
+    // are deliberately disjoint, so "all of" would lock out both.
+    const guard = new PermissionsGuard(
+      reflectorReturning({
+        [ANY_PERMISSION_KEY]: [PERMISSIONS.CREDIT_ASSESS, PERMISSIONS.ADMIN_CHANGE_APPROVE],
+      }),
+    );
+    expect(guard.canActivate(contextWith({ authSubject: analyst }))).toBe(true);
+  });
+
+  it('rejects a caller holding none of the listed alternatives', () => {
+    const guard = new PermissionsGuard(
+      reflectorReturning({
+        [ANY_PERMISSION_KEY]: [PERMISSIONS.ADMIN_CHANGE_APPROVE, PERMISSIONS.ROLE_MANAGE],
+      }),
+    );
+    expect(() => guard.canActivate(contextWith({ authSubject: analyst }))).toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it('enforces both rules when a route carries each', () => {
+    // `@RequireAnyPermission` narrows further; it never widens what
+    // `@RequirePermissions` already demanded.
+    const guard = new PermissionsGuard(
+      reflectorReturning({
+        [REQUIRED_PERMISSIONS_KEY]: [PERMISSIONS.CREDIT_ASSESS],
+        [ANY_PERMISSION_KEY]: [PERMISSIONS.ROLE_MANAGE, PERMISSIONS.ADMIN_CHANGE_APPROVE],
+      }),
+    );
+    expect(() => guard.canActivate(contextWith({ authSubject: analyst }))).toThrow(
+      ForbiddenException,
+    );
   });
 
   it('rejects an MFA-required route when the session has not satisfied MFA', () => {

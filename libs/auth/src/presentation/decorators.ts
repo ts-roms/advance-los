@@ -9,6 +9,7 @@ import type { AuthSubject } from '@los/permissions';
 
 export const PUBLIC_ROUTE_KEY = 'los:public-route';
 export const REQUIRED_PERMISSIONS_KEY = 'los:required-permissions';
+export const ANY_PERMISSION_KEY = 'los:any-permission';
 export const MFA_REQUIRED_KEY = 'los:mfa-required';
 
 /**
@@ -30,6 +31,22 @@ export const Public = (): CustomDecorator<string> => SetMetadata(PUBLIC_ROUTE_KE
  */
 export const RequirePermissions = (...permissions: Permission[]): CustomDecorator<string> =>
   SetMetadata(REQUIRED_PERMISSIONS_KEY, permissions);
+
+/**
+ * Declares that *any one* of the listed permissions admits the caller.
+ *
+ * Needed where one screen legitimately serves two audiences. The administrative
+ * change queue is the case that forced it: the administrator who raises changes
+ * holds `user.manage` and the officer who decides them holds
+ * `admin_change.approve`, deliberately never both — so requiring all of them
+ * would lock out everyone, and requiring only one would lock out the other half.
+ *
+ * Deliberately a separate decorator rather than a mode flag on
+ * `@RequirePermissions`. "All of" stays the default and the looser rule has to
+ * be asked for by name, which is what makes it visible in review.
+ */
+export const RequireAnyPermission = (...permissions: Permission[]): CustomDecorator<string> =>
+  SetMetadata(ANY_PERMISSION_KEY, permissions);
 
 /**
  * Requires that the session has completed multi-factor authentication.
