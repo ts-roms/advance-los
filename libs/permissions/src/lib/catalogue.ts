@@ -228,6 +228,10 @@ export const ROLE_DEFINITIONS: readonly RoleDefinition[] = [
       P.DOCUMENT_READ, P.DOCUMENT_UPLOAD, P.DOCUMENT_DOWNLOAD,
       P.KYC_READ, P.CREDIT_READ, P.APPROVAL_READ, P.COLLATERAL_READ,
       P.LOAN_READ, P.PAYMENT_READ, P.COLLECTION_READ,
+      // Supervisory, and deliberately not held by the collections officer:
+      // assigning the work and forgiving the charge are both decisions about
+      // someone else's case load and someone else's debt.
+      P.COLLECTION_ASSIGN, P.PENALTY_WAIVE,
       P.REPORT_READ,
     ],
   },
@@ -265,7 +269,7 @@ export const ROLE_DEFINITIONS: readonly RoleDefinition[] = [
       P.KYC_READ,
       P.CREDIT_READ, P.CREDIT_ASSESS, P.CREDIT_DECIDE, P.CREDIT_BUREAU_INQUIRE,
       P.APPROVAL_READ, P.APPROVAL_ACT,
-      P.COLLATERAL_READ, P.COLLATERAL_VALUE,
+      P.COLLATERAL_READ, P.COLLATERAL_VALUE, P.COLLATERAL_VERIFY_TITLE,
       P.PRODUCT_READ, P.REPORT_READ,
     ],
   },
@@ -311,7 +315,13 @@ export const ROLE_DEFINITIONS: readonly RoleDefinition[] = [
       P.APPLICATION_READ, P.APPLICATION_READ_ALL_BRANCHES,
       P.CREDIT_READ, P.APPROVAL_READ, P.COLLATERAL_READ,
       P.LOAN_READ, P.PAYMENT_READ, P.COLLECTION_READ,
-      P.POLICY_READ, P.PRODUCT_READ,
+      P.POLICY_READ, P.POLICY_APPROVE, P.PRODUCT_READ,
+      // Publishing a product version is the checker half of product
+      // configuration: the administrator drafts pricing and eligibility, and
+      // someone accountable for risk puts it into force. Without this grant the
+      // permission existed but belonged to nobody, so a drafted version could
+      // never be published — configuration that cannot be completed.
+      P.PRODUCT_APPROVE,
       P.AUDIT_READ, P.REPORT_READ, P.REPORT_EXPORT,
     ],
   },

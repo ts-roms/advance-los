@@ -13,6 +13,8 @@ import type {
   PageResponse,
   PaymentResponse,
   PendingApprovalResponse,
+  AdminProductResponse,
+  ProductVersionResponse,
   QueueFilters,
   RecordedCreditResponse,
   QueueRowResponse,
@@ -65,6 +67,8 @@ export const queryKeys = {
   loanPayments: (id: string) => ['loans', 'detail', id, 'payments'] as const,
   recordedCredit: (id: string) => ['applications', id, 'credit'] as const,
   pendingApproval: (id: string) => ['applications', id, 'approval'] as const,
+  adminProducts: ['admin', 'products'] as const,
+  productVersion: (id: string) => ['admin', 'products', 'versions', id] as const,
 };
 
 export function useSession(): UseQueryResult<SessionResponse, RequestError> {
@@ -441,6 +445,108 @@ export function usePostPayment(loanId: string) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.loanPayments(loanId) });
       void queryClient.invalidateQueries({ queryKey: ['loans'] });
     },
+  });
+}
+
+export function useAdminProducts(): UseQueryResult<
+  { items: AdminProductResponse[] },
+  RequestError
+> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.adminProducts,
+    queryFn: () => client.get<{ items: AdminProductResponse[] }>('/api/v1/admin/products'),
+  });
+}
+
+export function useProductVersion(
+  id: string | null,
+): UseQueryResult<ProductVersionResponse, RequestError> {
+  const client = useApiClient();
+  return useQuery({
+    queryKey: queryKeys.productVersion(id ?? ''),
+    queryFn: () => client.get<ProductVersionResponse>(`/api/v1/admin/products/versions/${id}`),
+    enabled: Boolean(id),
+  });
+}
+
+/** Invalidates the catalogue and the version, which every product mutation moves. */
+function useProductMutationOptions(versionId?: string) {
+  const queryClient = useQueryClient();
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.adminProducts });
+    void queryClient.invalidateQueries({ queryKey: ['admin', 'products', 'versions'] });
+    // The public catalogue changes the moment a version takes effect.
+    void queryClient.invalidateQueries({ queryKey: queryKeys.products });
+    if (versionId) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.productVersion(versionId) });
+    }
+  };
+}
+
+export function useDraftVersion(productCode: string) {
+  const client = useApiClient();
+  const onSuccess = useProductMutationOptions();
+
+  return useMutation<ProductVersionResponse, RequestError, void>({
+    mutationFn: () =>
+      client.post<ProductVersionResponse>(`/api/v1/admin/products/${productCode}/versions`),
+    retry: false,
+    onSuccess,
+  });
+}
+
+export interface UpdateVersionInput {
+  baseAnnualRate?: string;
+  minAmount?: string;
+  maxAmount?: string;
+  minTermMonths?: number;
+  maxTermMonths?: number;
+  minAge?: number;
+  maxAgeAtMaturity?: number;
+  minMonthlyGrossIncome?: string;
+  maxDebtToIncomeRatio?: string;
+  latePenaltyRate?: string;
+  latePenaltyGraceDays?: number;
+  gracePeriodDays?: number;
+}
+
+export function useUpdateVersion(versionId: string) {
+  const client = useApiClient();
+  const onSuccess = useProductMutationOptions(versionId);
+
+  return useMutation<ProductVersionResponse, RequestError, UpdateVersionInput>({
+    mutationFn: (input) =>
+      client.patch<ProductVersionResponse>(`/api/v1/admin/products/versions/${versionId}`, input),
+    retry: false,
+    onSuccess,
+  });
+}
+
+export function useSubmitVersion(versionId: string) {
+  const client = useApiClient();
+  const onSuccess = useProductMutationOptions(versionId);
+
+  return useMutation<ProductVersionResponse, RequestError, void>({
+    mutationFn: () =>
+      client.post<ProductVersionResponse>(`/api/v1/admin/products/versions/${versionId}/submit`),
+    retry: false,
+    onSuccess,
+  });
+}
+
+export function usePublishVersion(versionId: string) {
+  const client = useApiClient();
+  const onSuccess = useProductMutationOptions(versionId);
+
+  return useMutation<ProductVersionResponse, RequestError, { changeReason: string }>({
+    mutationFn: (input) =>
+      client.post<ProductVersionResponse>(
+        `/api/v1/admin/products/versions/${versionId}/publish`,
+        input,
+      ),
+    retry: false,
+    onSuccess,
   });
 }
 

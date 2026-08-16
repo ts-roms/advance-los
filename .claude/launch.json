@@ -6,6 +6,12 @@
       "runtimeExecutable": "npx",
       "runtimeArgs": ["nx", "dev", "staff-web"],
       "port": 3001
+    },
+    {
+      "name": "admin-web",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["nx", "dev", "admin-web"],
+      "port": 3002
     }
   ]
 }

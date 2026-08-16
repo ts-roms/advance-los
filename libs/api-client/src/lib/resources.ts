@@ -196,6 +196,78 @@ export interface PendingApprovalResponse {
   actions: { type: string; actorRoleCode: string; actedAt: string }[];
 }
 
+export interface AdminProductResponse {
+  id: string;
+  code: string;
+  name: string;
+  category: string;
+  description: string | null;
+  isActive: boolean;
+  versions: {
+    id: string;
+    versionNumber: number;
+    status: string;
+    effectiveFrom: string;
+    effectiveTo: string | null;
+    isInForce: boolean;
+    baseAnnualRate: string;
+    minAmount: string;
+    maxAmount: string;
+    changeReason: string | null;
+    approvedAt: string | null;
+  }[];
+}
+
+export interface ProductVersionResponse {
+  id: string;
+  versionNumber: number;
+  status: string;
+  editable: boolean;
+  product: { id: string; code: string; name: string; category: string };
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  currency: string;
+  amount: { min: string; max: string; step: string };
+  term: { minMonths: number; maxMonths: number; allowedMonths: number[] };
+  pricing: {
+    interestMethod: string;
+    repaymentFrequency: string;
+    dayCountConvention: string;
+    baseAnnualRate: string;
+  };
+  thresholds: {
+    minAge: number;
+    maxAgeAtMaturity: number;
+    minMonthlyGrossIncome: string;
+    minEmploymentMonths: number;
+    maxDebtToIncomeRatio: string;
+    maxLoanToValueRatio: string | null;
+    minCreditScore: number | null;
+  };
+  structure: {
+    requiresCollateral: boolean;
+    requiresGuarantor: boolean;
+    allowsCoBorrower: boolean;
+    maxCoBorrowers: number;
+    allowsTrancheDisbursement: boolean;
+    disburseToDealer: boolean;
+  };
+  repayment: {
+    firstPaymentOffsetDays: number;
+    gracePeriodDays: number;
+    allowsEarlySettlement: boolean;
+    latePenaltyRate: string | null;
+    latePenaltyGraceDays: number;
+  };
+  fees: { id: string; type: string; name: string; calculation: string; timing: string; amount: string | null; rate: string | null }[];
+  documentRequirements: { id: string; documentType: string; name: string; isMandatory: boolean; minCount: number }[];
+  eligibilityRules: { code: string; name: string; effect: string; failureMessage: string; priority: number; expression: unknown }[];
+  changeReason: string | null;
+  createdByStaffId: string | null;
+  approvedByStaffId: string | null;
+  approvedAt: string | null;
+}
+
 export interface PageResponse<T> {
   items: T[];
   page: number;

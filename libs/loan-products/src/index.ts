@@ -7,6 +7,7 @@ export * from './domain/ports';
 
 // Application — use cases
 export * from './application/product-catalogue.service';
+export * from './application/product-admin.service';
 
 // Presentation — HTTP
 export * from './presentation/loan-products.module';

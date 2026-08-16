@@ -52,6 +52,29 @@ describe('role catalogue: segregation of duties', () => {
     expect(manager?.permissions).not.toContain(PERMISSIONS.DISBURSEMENT_RELEASE);
   });
 
+  it('separates drafting a product version from putting it into force', () => {
+    // Pricing and eligibility are the terms every future loan is written on.
+    // Letting one person both write and publish them makes the whole product
+    // engine a single-actor control.
+    const admin = getRoleDefinition(ROLES.ADMIN);
+    const risk = getRoleDefinition(ROLES.RISK_OFFICER);
+
+    expect(admin?.permissions).toContain(PERMISSIONS.PRODUCT_UPDATE);
+    expect(admin?.permissions).not.toContain(PERMISSIONS.PRODUCT_APPROVE);
+
+    expect(risk?.permissions).toContain(PERMISSIONS.PRODUCT_APPROVE);
+    expect(risk?.permissions).not.toContain(PERMISSIONS.PRODUCT_UPDATE);
+  });
+
+  it('grants every defined permission to at least one role', () => {
+    // A permission belonging to nobody is a capability that cannot be
+    // exercised: PRODUCT_APPROVE was defined and ungranted, which left a
+    // drafted product version impossible to publish.
+    const granted = new Set(ROLE_DEFINITIONS.flatMap((role) => role.permissions));
+    const orphaned = Object.values(PERMISSIONS).filter((permission) => !granted.has(permission));
+    expect(orphaned, `no role grants: ${orphaned.join(', ')}`).toEqual([]);
+  });
+
   it('gives the administrator no credit or disbursement authority', () => {
     // Otherwise the person who grants permissions can grant themselves lending
     // authority, and the control is circular.
