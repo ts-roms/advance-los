@@ -61,6 +61,38 @@ and notification templates. Twelve permissions with no endpoint.
 is the pattern to copy, including the DRAFT → PENDING_APPROVAL → ACTIVE
 maker-checker.
 
+#### Visual reference for the admin theme
+
+Light Able (Phoenixcoded), finance dashboard:
+<https://html.phoenixcoded.net/light-able/bootstrap/default/dashboard/finance.html>
+
+**Take the theme and feel from it. Do not take its code.** The template is
+Bootstrap; this workspace is Tailwind v4 with a CSS-first `@theme` and oklch
+tokens, and `libs/ui` already provides Button, Card, Table, Badge, Select,
+FormField, Timeline, MoneyDisplay and the rest. Importing Bootstrap would put
+two conflicting design systems in one page and undo the work in `libs/ui`.
+
+What is worth borrowing:
+
+- **A left sidebar with grouped navigation**, rather than the top bar the
+  portals use today. Administration has enough sections — users, roles,
+  branches, products, authority, templates — that a horizontal bar stops
+  scaling. This is a real change to `apps/admin-web/src/app/(admin)/layout.tsx`
+  and worth deciding deliberately rather than drifting into.
+- **Card-dense dashboard composition**: summary tiles across the top, a wide
+  primary panel, supporting panels beside it.
+- **Its restraint with colour** — colour carries meaning (status, direction of
+  a figure) rather than decoration, which is already how `libs/ui` treats
+  intent.
+
+What to ignore: its demo content is a consumer banking dashboard — cards, quick
+transfers, spend-by-category. None of that is this product. The information
+architecture should follow what an administrator actually does here.
+
+If the theme should also reach `staff-web`, say so explicitly: the two portals
+currently share a layout idiom, and changing one and not the other is a
+deliberate choice, not a tidy-up.
+
 ### Known gaps beyond those
 
 - **The outbox exists in `platform.prisma` and nowhere in code.** No domain
