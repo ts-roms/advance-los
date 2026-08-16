@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { DatabaseModule } from '@los/database';
 import { CreditServicesModule } from '@los/credit';
+import { LoanServicesModule } from '@los/loans';
 import { validateEnvironment } from './environment';
 
 /**
@@ -17,6 +18,9 @@ import { validateEnvironment } from './environment';
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnvironment, cache: true }),
     DatabaseModule,
     CreditServicesModule,
+    // The nightly servicing pass runs here, not in the API: ageing the whole
+    // book is background work, and a request thread is the wrong place for it.
+    LoanServicesModule,
   ],
 })
 export class WorkerModule {}

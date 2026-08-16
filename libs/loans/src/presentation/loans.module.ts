@@ -1,20 +1,16 @@
 import { Module } from '@nestjs/common';
-import { LoanProductsModule } from '@los/loan-products';
-import { PaymentsModule } from '@los/payments';
-import { BookingService } from '../application/booking.service';
-import { PaymentPostingService } from '../application/payment-posting.service';
+import { LoanServicesModule } from '../application/loan-services.module';
 import { LoansController } from './loans.controller';
 
 /**
  * The servicing context's HTTP surface.
  *
- * Depends on the product catalogue to re-quote against a pinned version, and on
- * the payment port to release funds — never on a specific rail.
+ * Services come from LoanServicesModule, which the worker imports directly so
+ * the nightly run does not drag controllers into a process with no HTTP layer.
  */
 @Module({
-  imports: [LoanProductsModule, PaymentsModule],
+  imports: [LoanServicesModule],
   controllers: [LoansController],
-  providers: [BookingService, PaymentPostingService],
-  exports: [BookingService, PaymentPostingService],
+  exports: [LoanServicesModule],
 })
 export class LoansModule {}

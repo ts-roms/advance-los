@@ -513,7 +513,7 @@ export class BookingService {
    */
   async listAccounts(
     subject: AuthSubject,
-    filter: { status?: string; q?: string; page: number; pageSize: number },
+    filter: { status?: string; delinquentOnly?: boolean; q?: string; page: number; pageSize: number },
   ) {
     const seesAllBranches = hasPermission(subject, PERMISSIONS.APPLICATION_READ_ALL_BRANCHES);
 
@@ -524,6 +524,7 @@ export class BookingService {
     const where: Record<string, unknown> = {};
     if (!seesAllBranches) where['branchId'] = subject.branchId;
     if (filter.status) where['status'] = filter.status;
+    if (filter.delinquentOnly) where['daysPastDue'] = { gt: 0 };
 
     if (filter.q) {
       const term = filter.q.trim();

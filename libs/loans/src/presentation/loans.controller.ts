@@ -32,6 +32,7 @@ import type { AuthSubject } from '@los/permissions';
 import { ApiErrorCode, PROCESS_COORDINATOR, type ProcessCoordinator } from '@los/shared';
 import { BookingService } from '../application/booking.service';
 import { PaymentPostingService } from '../application/payment-posting.service';
+import { ServicingJobsService } from '../application/servicing-jobs.service';
 
 export class SignContractDto {
   @IsString() @MinLength(2) @MaxLength(200) signatoryName!: string;
@@ -50,10 +51,24 @@ export class DisburseDto {
   @IsOptional() @IsString() @MaxLength(100) beneficiaryBank?: string;
 }
 
+export class RunServicingDto {
+  /**
+   * The date to age against. Defaults to now.
+   *
+   * Settable because a run that missed a night must be able to age to the date
+   * it should have run for, not to today — otherwise a loan silently skips a
+   * day of arrears.
+   */
+  @IsOptional() @IsISO8601() asOf?: string;
+}
+
 export class LoanQueryDto {
   @IsOptional()
-  @IsIn(['PENDING_DISBURSEMENT', 'ACTIVE', 'OVERDUE', 'CLOSED', 'WRITTEN_OFF', 'RESTRUCTURED'])
+  @IsIn(['PENDING_DISBURSEMENT', 'ACTIVE', 'CLOSED', 'SETTLED', 'WRITTEN_OFF', 'RESTRUCTURED'])
   status?: string;
+
+  /** Loans in arrears. A measurement, not a status — see ServicingJobsService. */
+  @IsOptional() @IsIn(['true']) delinquent?: string;
 
   @IsOptional() @IsString() @MaxLength(100) q?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
@@ -96,6 +111,7 @@ export class LoansController {
   constructor(
     private readonly booking: BookingService,
     private readonly payments: PaymentPostingService,
+    private readonly servicing: ServicingJobsService,
     @Inject(PROCESS_COORDINATOR) private readonly coordinator: ProcessCoordinator,
   ) {}
 
@@ -188,12 +204,34 @@ export class LoansController {
     });
   }
 
+  @Get('collections')
+  @RequirePermissions(PERMISSIONS.COLLECTION_READ)
+  @ApiOperation({ summary: 'Delinquent accounts, worst first.' })
+  async collections() {
+    return { items: await this.servicing.delinquentAccounts() };
+  }
+
+  @Post('servicing/run')
+  @RequirePermissions(PERMISSIONS.LOAN_RESTRUCTURE)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Run the daily servicing pass now.',
+    description:
+      'Normally scheduled. Exposed so an operator can re-run it after an outage and so the ' +
+      'behaviour can be exercised on demand — the run is idempotent, so a second pass over the ' +
+      'same day changes nothing.',
+  })
+  async runServicing(@Body() body: RunServicingDto) {
+    return this.servicing.runDailyServicing(body.asOf ? new Date(body.asOf) : undefined);
+  }
+
   @Get('loans')
   @RequirePermissions(PERMISSIONS.LOAN_READ)
   @ApiOperation({ summary: 'The servicing list, branch-scoped and paginated.' })
   async listAccounts(@Query() query: LoanQueryDto, @CurrentUser() staff: AuthSubject) {
     return this.booking.listAccounts(staff, {
       status: query.status,
+      delinquentOnly: query.delinquent === 'true',
       q: query.q,
       page: query.page ?? 1,
       pageSize: Math.min(query.pageSize ?? 25, 100),
