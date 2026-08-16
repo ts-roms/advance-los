@@ -59,3 +59,15 @@ vitest.config.*.timestamp*
 out
 # Temporal writes its bundle here when bundling on the fly
 workflow-bundle-*.js
+
+# Briefs and working notes, not part of the repository.
+#
+# These are the private instructions given to the build, not documents the
+# repository publishes. The decisions they led to live in docs/architecture/ and
+# are committed; the briefs themselves stay local.
+#
+#   PROMPT.md         the original brief that produced this workspace
+#   MASTER_PROMPT.md  a separate brief, for modernising the existing
+#                     ts-roms/smart-loan-app repository
+PROMPT.md
+MASTER_PROMPT.md
