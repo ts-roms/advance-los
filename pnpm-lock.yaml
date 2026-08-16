@@ -385,18 +385,6 @@ importers:
         specifier: ^5.2.1
         version: 5.2.6(webpack-cli@7.2.2)(webpack@5.105.2)
 
-  apps/admin-web:
-    dependencies:
-      next:
-        specifier: 16.3.1
-        version: 16.3.1(@babel/core@7.29.7)(@types/node@26.2.0)(babel-plugin-macros@3.1.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(sass@1.102.0)
-      react:
-        specifier: 19.2.8
-        version: 19.2.8
-      react-dom:
-        specifier: 19.2.8
-        version: 19.2.8(react@19.2.8)
-
   apps/api:
     dependencies:
       '@nestjs/common':
@@ -471,6 +459,8 @@ importers:
         specifier: ^11.0.0
         version: 11.1.29(@nestjs/common@11.1.29(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.1.29)(@nestjs/platform-express@11.1.29)
 
+  libs/administration: {}
+
   libs/api-client: {}
 
   libs/audit: {}
@@ -498,6 +488,8 @@ importers:
   libs/permissions: {}
 
   libs/rules: {}
+
+  libs/scoring: {}
 
   libs/shared: {}
 
