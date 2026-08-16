@@ -92,7 +92,27 @@ export const environmentSchema = z
 
     KAFKA_ENABLED: booleanFromString.default(false),
     OPENSEARCH_ENABLED: booleanFromString.default(false),
+    /** Gates the separate model-serving service, which does not exist yet. */
     ML_SERVICE_ENABLED: booleanFromString.default(false),
+
+    /**
+     * Which credit scorer to bind. `none` is a supported production
+     * configuration, not a degraded one: ADR-0006 requires that origination runs
+     * on deterministic policy alone when no model is available.
+     *
+     * Defaults to the in-process scorecard, which has no external dependency and
+     * therefore nothing to be unavailable.
+     */
+    SCORING_DEFAULT_PROVIDER: z.enum(['scorecard', 'none']).default('scorecard'),
+    /**
+     * How long a scorer gets before the assessment proceeds without it.
+     *
+     * Deliberately short. A recommendation is advisory, so waiting on one is
+     * never worth making a customer wait — and the timeout is what turns "the
+     * model is slow" into "the file was decided on policy" rather than into a
+     * request that hangs.
+     */
+    SCORING_TIMEOUT_MS: positiveInt.default(2_000),
 
     DEFAULT_CURRENCY: z.string().length(3).default('PHP'),
     DEFAULT_LOCALE: z.string().default('en-PH'),

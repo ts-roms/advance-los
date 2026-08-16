@@ -1,8 +1,8 @@
 # Handover — what is built, what is not, and what to know
 
 Written at the end of a long session so the next one starts from evidence
-rather than from re-reading everything. Current as of the administration
-session.
+rather than from re-reading everything. Current as of the administration and
+credit-scoring sessions.
 
 ## Read these first
 
@@ -27,6 +27,7 @@ Everything below is verified against a real PostgreSQL, not asserted:
 | Booking | Contracts, e-signature, disbursement |
 | Servicing | Append-only ledger, repayments, reversal, accrual, delinquency, penalties |
 | Collections | Cases, activity log, promises to pay, penalty waiver |
+| Credit scoring | Advisory scorecard behind a port; recommendations recorded, explained, and structurally unable to decide |
 | Administration | Staff, roles, branches, approval authority, notification templates — every change behind maker-checker |
 | Audit | Real append-only trail, written inside the transaction it describes, with a reader |
 | staff-web | Queue, application detail, servicing, collections, administration |
@@ -97,22 +98,52 @@ Three decisions taken while building, any of which is reasonable to revisit:
   would silently revoke an administered grant, which is the same mistake the
   product seed made with `status: 'ACTIVE'`.
 
-## What is not built
+## Credit scoring, and its limits
 
-### The task this handover now exists for
+Built in the scoring session, following `PaymentProvider`'s shape: the port is
+`ScoringProvider` in `libs/scoring/src/domain`, the implementation is an
+in-process logistic scorecard, and `SCORING_DEFAULT_PROVIDER=none` is a
+supported configuration that runs origination on policy alone.
 
-**AI advisory scoring.** An explicit requirement of the original brief.
-[ADR-0006](architecture/adr-0006-ai-is-advisory.md) sets the doctrine — models
-recommend, deterministic policy decides — and `CreditAssessment` already has the
-columns: `modelName`, `modelVersion`, `modelScore`, `modelExplanation`.
-**Nothing writes them.**
+**The scorecard is not calibrated, and this matters.** Its coefficients are
+hand-specified — conventional in direction, guesses in magnitude — and nothing
+has been fitted against observed defaults. `calibrated: false` travels with
+every result, the version string says `uncalibrated`, and the application detail
+screen leads with a warning. An uncalibrated score is an *ordering*, not a
+probability: it is fit for ranking files for human attention and unfit for
+quoting to a customer or reporting as a default rate. Calibrating it, or
+replacing it with a trained model behind the same port, is the next real step.
 
-The work is a scoring provider behind a port (follow `PaymentProvider` in
-`libs/payments` for the shape: a real dev implementation, never a fake dressed
-up as production), plus surfacing the recommendation beside the deterministic
-rules on the application detail screen, clearly marked advisory. It must be
-reproducible and auditable: the same inputs and the same model version must give
-the same score, and the explanation must be stored, not regenerated for display.
+**A model cannot decide anything, by construction.** `applyAdvisoryOverlay` in
+`libs/credit/src/domain/advisory.ts` has exactly one permitted transition —
+`APPROVE` or `CONDITIONAL_APPROVAL` becoming `REFER` — and no input produces any
+other. A model cannot rescue a decline, cannot manufacture an approval, and
+cannot make a referral worse. The spec walks all twelve combinations of outcome
+and recommendation to hold that. This containment is what makes an uncalibrated
+model tolerable: its worst failure is referring files that did not need it,
+which costs analyst time and shows up immediately as queue volume.
+
+The rule engine runs on facts that **do not include the score**, so the policy
+outcome is exactly what it would have been with no model at all. Both outcomes
+go into `DecisionRecord.outputSnapshot` — `policyOutcome` and `outcome` —
+together with the recommendation, so agreement and disagreement both accumulate
+from day one. That is the dataset that eventually says whether a model has
+earned more responsibility.
+
+### Something that needs deciding
+
+**The automated approve path is dead on the personal loan**, and this is not a
+scoring problem. `PL-STD` carries two rules — `FRAUD_RISK` and
+`MIN_CREDIT_SCORE` — whose facts (`fraudRisk`, `creditScore`) come from a credit
+bureau that is not integrated. Rules fail closed, so **every** PL-STD
+application refers to manual review regardless of its merits, and always has.
+`SL-STD` has no bureau-dependent rules and does reach `APPROVE`, which is why
+the seeded salary loans got disbursed and no one noticed.
+
+Two ways out, and it is a business decision which: integrate the bureau, or
+change those products' rule configuration so the absence of a bureau fact is not
+itself a referral. Leaving it produces a manual review queue containing every
+personal loan ever submitted.
 
 #### The admin theme, as built
 
@@ -208,7 +239,18 @@ in the next one.
   If a form appears not to submit, set values through the native setter and call
   `requestSubmit()`. This cost a false "auth is broken" alarm once.
 - **Bash heredocs break on regex literals.** Write a script file to the
-  scratchpad and run it instead.
+  scratchpad and run it instead. The same goes for shell scripts that pipe JSON
+  into `node -e`: the nested quoting is unwinnable. Write a small `.mjs` helper
+  that reads stdin and pipe into that.
+- **`$TERM` is the terminal.** A verification script using `TERM` for a loan
+  term sent `"requestedTermMonths": xterm-256color` and produced five confusing
+  404s before the cause was obvious.
+- **A domain error not listed in `HttpExceptionFilter` becomes a 500.** The
+  filter matches `QuoteError` and `AffordabilityError` by name; anything else
+  returns "Something went wrong on our side. Please try again." to a caller
+  whose actual problem was fixable. Assessing with unverified income did exactly
+  that until this session. If you add a domain error class, add it to
+  `asDomainError`.
 
 ## Development
 

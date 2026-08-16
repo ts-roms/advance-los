@@ -34,6 +34,7 @@ import {
 import type { CurrencyCode, KycStatus } from '@los/shared';
 import { ArrowLeft, Check, X } from 'lucide-react';
 import { ActionBar } from './action-bar';
+import { AdvisoryPanel } from './advisory-panel';
 
 export default function ApplicationDetailPage() {
   const params = useParams<{ id: string }>();
@@ -191,6 +192,10 @@ export default function ApplicationDetailPage() {
               </CardContent>
             </Card>
           ) : null}
+
+          {/* Beside the decision, never inside it. The rules above decided this
+              file; this says what the model thought while they did. */}
+          {latestAssessment ? <AdvisoryPanel assessment={latestAssessment} /> : null}
 
           {latestAssessment ? (
             <Card>

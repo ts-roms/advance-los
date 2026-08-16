@@ -175,6 +175,31 @@ export interface RecordedCreditResponse {
     riskGrade: string | null;
     engineVersion: string;
     calculatedAt: string;
+    /**
+     * The model's contribution, as recorded at the time.
+     *
+     * Null when no scorer ran. Never recomputed for display — a retrained model
+     * would otherwise restate history (ADR-0006).
+     */
+    model: {
+      name: string;
+      version: string | null;
+      /** Modelled probability of default, `0`–`1`, as a decimal string. */
+      score: string | null;
+      explanation: {
+        recommendation?: string;
+        baseline?: string;
+        attributions?: {
+          feature: string;
+          value: string | number | null;
+          contribution: string;
+          direction: string;
+        }[];
+        inputHash?: string;
+        /** False means the coefficients were never fitted against outcomes. */
+        calibrated?: boolean;
+      } | null;
+    } | null;
   }[];
   decisions: {
     id: string;

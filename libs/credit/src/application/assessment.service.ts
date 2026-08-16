@@ -1,12 +1,23 @@
 import {
   ConflictException,
+  Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ApiErrorCode, ApplicationStatus } from '@los/shared';
 import { ProductCatalogueService } from '@los/loan-products';
 import { assertTransition } from '@los/loan-applications';
+import { SCORING_PROVIDER } from '@los/scoring';
+import type { ScoringFeatures, ScoringProvider, ScoringResult } from '@los/scoring';
+import {
+  applyAdvisoryOverlay,
+  AdvisoryEffect,
+  type AdvisoryOutcome,
+} from '../domain/advisory';
 // Conscious, documented debt: the assessment write spans four aggregates in
 // one transaction, and the port surface for that is deferred until the
 // approvals context grows. See the class doc comment.
@@ -32,9 +43,20 @@ import { decide, DECISION_ENGINE_VERSION, type DecisionResult } from '../domain/
  */
 @Injectable()
 export class AssessmentService {
+  private readonly logger = new Logger(AssessmentService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly catalogue: ProductCatalogueService,
+    private readonly config: ConfigService,
+    /**
+     * Null when no scorer is configured, which is a supported production
+     * setup rather than a fault (ADR-0006). `@Optional` additionally keeps this
+     * service constructible in a test that does not register the module at all.
+     */
+    @Optional()
+    @Inject(SCORING_PROVIDER)
+    private readonly scorer: ScoringProvider | null = null,
   ) {}
 
   /**
@@ -166,6 +188,28 @@ export class AssessmentService {
       // and any rule that needs it fails closed to REFER — visible in the trace.
     };
 
+    // --- Score ---------------------------------------------------------------
+    // Before the rules, because the model contributes to the picture; never
+    // *instead of* them. A failure here is absorbed — see `runScorer`.
+    // Assembled once and kept, because the exact features scored are stored
+    // alongside the score. An explanation that cannot say what it was looking at
+    // explains nothing.
+    const scoringFeatures: ScoringFeatures = {
+      applicantAge: facts.applicantAge,
+      employmentType: facts.employmentType,
+      employmentMonths: facts.employmentMonths,
+      recognisedMonthlyIncome: facts.recognisedMonthlyIncome,
+      debtToIncomeRatio: facts.debtToIncomeRatio,
+      disposableIncome: facts.disposableIncome,
+      proposedInstalment: quote.instalment.toString(),
+      requestedAmount: facts.requestedAmount,
+      requestedTermMonths: facts.requestedTermMonths,
+      productCode: version.product.code,
+      currency,
+    };
+
+    const scoring = await this.runScorer(scoringFeatures);
+
     // --- Decide ------------------------------------------------------------------
     const decision = decide(
       version.eligibilityRules.map((rule) => ({
@@ -179,8 +223,26 @@ export class AssessmentService {
       facts,
     );
 
+    // The model gets its say only here, and only in one direction. The rule
+    // engine above has already run to completion on facts that do not include
+    // the score, so the policy outcome is exactly what it would have been with
+    // no model at all — which is what makes the recorded disagreement between
+    // the two meaningful (ADR-0006).
+    const advisory = applyAdvisoryOverlay(
+      decision,
+      scoring
+        ? {
+            modelName: scoring.modelName,
+            modelVersion: scoring.modelVersion,
+            score: scoring.score,
+            recommendation: scoring.recommendation,
+            calibrated: scoring.calibrated,
+          }
+        : null,
+    );
+
     // --- Persist everything in one transaction -----------------------------------
-    const targetStatus = this.statusFor(decision);
+    const targetStatus = this.statusFor(advisory.outcome);
 
     const result = await this.prisma.transaction(async (tx) => {
       const previous = await tx.creditAssessment.findFirst({
@@ -207,6 +269,26 @@ export class AssessmentService {
           inputSnapshot: { facts, incomeBreakdown: affordability.incomeBreakdown } as never,
           calculatedBy: actor.staffId,
           engineVersion: DECISION_ENGINE_VERSION,
+
+          // The model's contribution, stored rather than recomputed. A screen
+          // rendering this must show what the model said *at the time*: a
+          // retrained or re-versioned model would otherwise silently restate
+          // history, which is the failure ADR-0006 exists to prevent.
+          modelName: scoring?.modelName ?? null,
+          modelVersion: scoring?.modelVersion ?? null,
+          modelScore: scoring?.score ?? null,
+          modelExplanation: scoring
+            ? ({
+                recommendation: scoring.recommendation,
+                baseline: scoring.baseline,
+                attributions: scoring.attributions,
+                // Lets "the same inputs give the same score" be checked from
+                // this row alone, without reconstructing the inputs.
+                inputHash: scoring.inputHash,
+                calibrated: scoring.calibrated,
+                features: scoringFeatures,
+              } as never)
+            : undefined,
         },
       });
 
@@ -214,17 +296,29 @@ export class AssessmentService {
         data: {
           applicationId,
           creditAssessmentId: assessment.id,
-          outcome: decision.outcome,
+          // The outcome after the advisory overlay, which is the outcome the
+          // application actually took.
+          outcome: advisory.outcome,
           source: 'AUTOMATED_POLICY',
-          reasonCode: decision.reasonCode,
-          reasonText: decision.reasonText,
+          reasonCode: advisory.reasonCode ?? decision.reasonCode,
+          reasonText: advisory.reasonText ?? decision.reasonText,
           productVersionId: application.productVersionId,
           engineVersion: decision.engineVersion,
           rulesEvaluated: decision.rulesEvaluated as never,
           inputSnapshot: facts as never,
           outputSnapshot: {
-            outcome: decision.outcome,
-            reasonCode: decision.reasonCode,
+            // Both outcomes, always. Where they differ, that disagreement is
+            // the record of a model changing what happened to a file; where
+            // they agree, it is the dataset that says whether the model is
+            // ready for more responsibility (ADR-0006).
+            policyOutcome: decision.outcome,
+            outcome: advisory.outcome,
+            advisoryEffect: advisory.effect,
+            modelRecommendation: scoring?.recommendation ?? null,
+            modelScore: scoring?.score ?? null,
+            modelName: scoring?.modelName ?? null,
+            modelVersion: scoring?.modelVersion ?? null,
+            reasonCode: advisory.reasonCode ?? decision.reasonCode,
             conditionCodes: decision.conditionCodes,
           } as never,
           decidedBySystem: DECISION_ENGINE_VERSION,
@@ -248,7 +342,12 @@ export class AssessmentService {
             actorSystem: to === targetStatus ? DECISION_ENGINE_VERSION : null,
             reason:
               to === targetStatus
-                ? `Automated decision: ${decision.outcome}${decision.reasonCode ? ` (${decision.reasonCode})` : ''}`
+                ? advisory.effect === AdvisoryEffect.REFERRED
+                  ? // Named explicitly in the trail. "Referred" with no cause
+                    // sends whoever reads it looking for a failing rule that
+                    // does not exist.
+                    `Policy outcome ${decision.outcome}, referred by ${scoring?.modelName} ${scoring?.modelVersion}.`
+                  : `Automated decision: ${advisory.outcome}${decision.reasonCode ? ` (${decision.reasonCode})` : ''}`
                 : 'Assessment pipeline.',
             correlationId: actor.correlationId ?? null,
           },
@@ -257,7 +356,10 @@ export class AssessmentService {
       }
 
       // On approval, open the maker-checker chain from the seeded matrix.
-      if (decision.outcome === 'APPROVE') {
+      // Keyed on the outcome *after* the overlay: a file the model referred is
+      // going to a human, and opening an approval chain for it would put it in
+      // two queues at once.
+      if (advisory.outcome === 'APPROVE') {
         const tier = await tx.approvalMatrix.findFirst({
           where: {
             isActive: true,
@@ -301,7 +403,17 @@ export class AssessmentService {
       applicationId,
       status: targetStatus,
       assessment: this.presentAffordability(affordability),
-      decision: this.presentDecision(result.decision),
+      decision: this.presentDecision(result.decision, advisory),
+      advisory: scoring
+        ? {
+            modelName: scoring.modelName,
+            modelVersion: scoring.modelVersion,
+            score: scoring.score,
+            recommendation: scoring.recommendation,
+            calibrated: scoring.calibrated,
+            effect: advisory.effect,
+          }
+        : null,
     };
   }
 
@@ -350,6 +462,30 @@ export class AssessmentService {
         riskGrade: row.riskGrade,
         engineVersion: row.engineVersion,
         calculatedAt: row.calculatedAt.toISOString(),
+
+        // Read back exactly as stored, never recomputed. Re-scoring to render a
+        // page would show a retrained model's opinion beside a decision the
+        // previous version made, and the two would silently disagree — which is
+        // the specific thing ADR-0006 is written to prevent.
+        model: row.modelName
+          ? {
+              name: row.modelName,
+              version: row.modelVersion,
+              score: row.modelScore ? String(row.modelScore) : null,
+              explanation: row.modelExplanation as {
+                recommendation?: string;
+                baseline?: string;
+                attributions?: {
+                  feature: string;
+                  value: string | number | null;
+                  contribution: string;
+                  direction: string;
+                }[];
+                inputHash?: string;
+                calibrated?: boolean;
+              } | null,
+            }
+          : null,
       })),
       decisions: decisions.map((row) => ({
         id: row.id,
@@ -375,8 +511,46 @@ export class AssessmentService {
     };
   }
 
-  private statusFor(decision: DecisionResult): ApplicationStatus {
-    switch (decision.outcome) {
+  /**
+   * Runs the configured scorer, or returns null.
+   *
+   * **Never throws.** A recommendation is advisory, so a scorer that is
+   * unavailable, slow or broken must cost the applicant nothing but the
+   * recommendation itself — ADR-0006 requires that origination degrades to
+   * policy-only rather than failing. Every path out of here that is not a score
+   * is a warning in the log and a null to the caller.
+   *
+   * The timeout is enforced here rather than trusted to the implementation: an
+   * in-process scorer cannot hang, but the port exists precisely so that one day
+   * this is a network call, and a caller that only starts enforcing a deadline
+   * once it needs one never does.
+   */
+  private async runScorer(features: ScoringFeatures): Promise<ScoringResult | null> {
+    if (!this.scorer) return null;
+
+    const timeoutMs = this.config.get<number>('SCORING_TIMEOUT_MS') ?? 2_000;
+
+    try {
+      return await Promise.race([
+        this.scorer.score({ features }),
+        new Promise<null>((resolve) => {
+          const timer = setTimeout(() => resolve(null), timeoutMs);
+          // Node keeps the process alive for a pending timer; a request that
+          // resolved from the scorer first should not hold the event loop open
+          // for the remainder of the timeout.
+          timer.unref?.();
+        }),
+      ]);
+    } catch (error) {
+      this.logger.warn(
+        `Scoring failed; continuing on policy alone. ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
+  }
+
+  private statusFor(outcome: DecisionResult['outcome']): ApplicationStatus {
+    switch (outcome) {
       case 'APPROVE':
         return ApplicationStatus.PENDING_APPROVAL;
       case 'CONDITIONAL_APPROVAL':
@@ -403,11 +577,14 @@ export class AssessmentService {
     };
   }
 
-  private presentDecision(decision: DecisionResult) {
+  private presentDecision(decision: DecisionResult, advisory: AdvisoryOutcome) {
     return {
-      outcome: decision.outcome,
-      reasonCode: decision.reasonCode,
-      reasonText: decision.reasonText,
+      outcome: advisory.outcome,
+      /** What the rules alone concluded, before the model was consulted. */
+      policyOutcome: decision.outcome,
+      advisoryEffect: advisory.effect,
+      reasonCode: advisory.reasonCode ?? decision.reasonCode,
+      reasonText: advisory.reasonText ?? decision.reasonText,
       engineVersion: decision.engineVersion,
       rules: decision.rulesEvaluated.map((rule) => ({
         code: rule.code,
