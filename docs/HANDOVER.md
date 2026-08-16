@@ -26,8 +26,7 @@ Everything below is verified against a real PostgreSQL, not asserted:
 | Booking | Contracts, e-signature, disbursement |
 | Servicing | Append-only ledger, repayments, reversal, accrual, delinquency, penalties |
 | Collections | Cases, activity log, promises to pay, penalty waiver |
-| staff-web | Queue, application detail, servicing, collections |
-| admin-web | Product configuration only |
+| staff-web | Queue, application detail, servicing, collections, product configuration |
 | customer-web | Borrower portal and wizard (plus a static marketing page, not a priority) |
 
 ## Scope note
@@ -77,8 +76,9 @@ What is worth borrowing:
 - **A left sidebar with grouped navigation**, rather than the top bar the
   portals use today. Administration has enough sections — users, roles,
   branches, products, authority, templates — that a horizontal bar stops
-  scaling. This is a real change to `apps/admin-web/src/app/(admin)/layout.tsx`
-  and worth deciding deliberately rather than drifting into.
+  scaling. Administration now lives inside `staff-web` under `/admin`, so this
+  is a change to `apps/staff-web/src/app/(workspace)/layout.tsx` and affects
+  every staff screen — worth deciding deliberately rather than drifting into.
 - **Card-dense dashboard composition**: summary tiles across the top, a wide
   primary panel, supporting panels beside it.
 - **Its restraint with colour** — colour carries meaning (status, direction of
@@ -89,9 +89,9 @@ What to ignore: its demo content is a consumer banking dashboard — cards, quic
 transfers, spend-by-category. None of that is this product. The information
 architecture should follow what an administrator actually does here.
 
-If the theme should also reach `staff-web`, say so explicitly: the two portals
-currently share a layout idiom, and changing one and not the other is a
-deliberate choice, not a tidy-up.
+Administration is no longer a separate application, so a sidebar here is a
+sidebar for the whole staff portal. That is a bigger change than it sounds and
+should be confirmed before it is made.
 
 ### Known gaps beyond those
 
@@ -131,9 +131,11 @@ in the next one.
   column that plainly exists.
 - **Restart the API after every build.** `pkill` does not work on Windows here;
   use `Get-NetTCPConnection -LocalPort 3333 ... | Stop-Process -Force`.
-- **Cookies ignore the port.** staff-web (3001) and admin-web (3002) share a
-  session on localhost. Signing in on one signs you in on the other, which is a
-  local-development artefact, not a production arrangement.
+- **Cookies ignore the port.** This bit when administration was a separate app
+  on 3002 sharing a session with staff-web on 3001. Administration has since
+  been folded into staff-web, partly for that reason. It still applies between
+  the customer portal (3000) and the staff portal (3001), which is harmless
+  because they use different cookie names.
 - **`form_input` in the browser tool does not always fire React's `onChange`.**
   If a form appears not to submit, set values through the native setter and call
   `requestSubmit()`. This cost a false "auth is broken" alarm once.

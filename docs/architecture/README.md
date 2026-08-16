@@ -50,7 +50,7 @@ tier:0  foundation   shared, validation, permissions, rules, ui
 tier:1  technical    database, auth, audit, storage, api-client
 tier:2  core         customer, kyc, loan-products, documents
 tier:3  origination  loan-applications  (later: credit, collateral, approvals)
-tier:4  deployables  api, worker, customer-web, staff-web, admin-web
+tier:4  deployables  api, worker, customer-web, staff-web
 ```
 
 ### `platform:` — runtime

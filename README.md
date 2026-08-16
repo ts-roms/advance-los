@@ -32,7 +32,6 @@ pnpm dev:core
 | OpenAPI docs | http://localhost:3333/api/docs |
 | Customer portal | http://localhost:3000 |
 | Staff portal | http://localhost:3001 |
-| Admin portal | http://localhost:3002 |
 | Temporal UI | http://localhost:8233 |
 | MinIO console | http://localhost:9001 |
 | Mail catcher | http://localhost:8025 |
@@ -75,7 +74,6 @@ apps/
   worker/         Temporal worker (separate deployable)
   customer-web/   Borrower portal      (Next.js)
   staff-web/      Origination workspace
-  admin-web/      Configuration
 
 libs/
   shared/         Money, domain enums, API contracts, the coordination port

@@ -151,7 +151,7 @@ function ProductCard({
               <TableRow key={version.id} interactive>
                 <TableCell numeric className="font-medium">
                   <Link
-                    href={`/products/versions/${version.id}`}
+                    href={`/admin/products/versions/${version.id}`}
                     className="underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   >
                     v{version.versionNumber}

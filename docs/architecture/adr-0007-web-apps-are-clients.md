@@ -9,15 +9,21 @@ Next.js server components and route handlers run on a server, so they *can*
 import a Prisma client and query the database directly. In a lending platform,
 "can" deserves scrutiny.
 
-Three front ends exist — `customer-web`, `staff-web`, `admin-web` — with sharply
-different authority. If each may reach the domain directly, then authorisation,
-audit logging, idempotency and rate limiting must be implemented correctly in
-four places instead of one. The customer portal is the most exposed surface in
-the system and the one where a mistake is most costly.
+Two front ends exist — `customer-web` and `staff-web` — with sharply different
+authority. If either may reach the domain directly, then authorisation, audit
+logging, idempotency and rate limiting must be implemented correctly in three
+places instead of one. The customer portal is the most exposed surface in the
+system and the one where a mistake is most costly.
+
+(There were three. Administration was its own application until it became clear
+that `ADMIN` is a staff *role* rather than a different kind of user: the split
+bought a duplicate sign-in page and a duplicate shell, and cost a session cookie
+shared confusingly across two ports. Its screens now live under `/admin` inside
+`staff-web`, gated on the same permissions as everything else there.)
 
 ## Decision
 
-`customer-web`, `staff-web` and `admin-web` are tagged `platform:web`. Every
+`customer-web` and `staff-web` are tagged `platform:web`. Every
 bounded context and every infrastructure library is tagged `platform:node`. The
 boundary rule makes the import impossible:
 

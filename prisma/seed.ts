@@ -248,7 +248,12 @@ async function seedProducts(): Promise<void> {
         changeReason: v.changeReason,
         approvedAt: new Date('2026-01-01T00:00:00Z'),
       },
-      update: { status: 'ACTIVE' },
+      // Deliberately empty. Seeding establishes the *initial* catalogue; it does
+      // not re-assert it over one that has since been administered. Forcing
+      // status back to ACTIVE here resurrected versions that had been retired
+      // by a publish, leaving two active versions of the same product — which
+      // only escaped notice because the older one had already lapsed.
+      update: {},
     });
 
     for (const fee of product.fees) {

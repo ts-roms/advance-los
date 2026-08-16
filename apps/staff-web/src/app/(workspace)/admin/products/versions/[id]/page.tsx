@@ -67,7 +67,7 @@ export default function VersionDetailPage() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <Link
-            href="/products"
+            href="/admin/products"
             className="mb-2 inline-flex items-center gap-1.5 text-sm text-muted-foreground underline-offset-4 hover:underline"
           >
             <ArrowLeft className="size-4" />

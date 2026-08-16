@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useSession, useSignOut } from '@los/api-client';
 import { Button, Skeleton } from '@los/ui';
-import { Banknote, Inbox, LogOut, PhoneCall, Plus } from 'lucide-react';
+import { Banknote, Inbox, LogOut, Package, PhoneCall, Plus } from 'lucide-react';
+import { landingRouteFor } from '../landing';
 
 interface NavItem {
   href: string;
@@ -20,6 +21,10 @@ const NAV: NavItem[] = [
   { href: '/loans', label: 'Loans', icon: Banknote, permission: 'loan.read' },
   { href: '/collections', label: 'Collections', icon: PhoneCall, permission: 'collection.read' },
   { href: '/applications/new', label: 'New application', icon: Plus, permission: 'application.create' },
+  // Administration is a set of screens for a staff *role*, not a separate
+  // application. It was one until the duplicate sign-in page and the session
+  // cookie shared across ports made the split more trouble than it was worth.
+  { href: '/admin/products', label: 'Products', icon: Package, permission: 'product.read' },
 ];
 
 /**
@@ -39,14 +44,28 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
 
   const authenticated = session.data?.authenticated === true;
 
+  const permissions = React.useMemo(
+    () => session.data?.permissions ?? [],
+    [session.data?.permissions],
+  );
+
   React.useEffect(() => {
     // Only redirects once the answer is known. Redirecting while the session
     // query is still in flight bounces a signed-in user to the sign-in screen
     // on every hard refresh.
     if (session.isSuccess && !authenticated) {
       router.replace('/sign-in');
+      return;
     }
-  }, [session.isSuccess, authenticated, router]);
+
+    // The root route redirects here before the session is known, so a user who
+    // cannot read applications is sent on to whatever they *can* see. Doing it
+    // here rather than in the root page is the only option: that page is a
+    // server component and has no session to consult.
+    if (authenticated && pathname === '/queue' && !permissions.includes('application.read')) {
+      router.replace(landingRouteFor(permissions));
+    }
+  }, [session.isSuccess, authenticated, pathname, permissions, router]);
 
   if (session.isPending) {
     return (
@@ -65,7 +84,6 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
     return null;
   }
 
-  const permissions = session.data?.permissions ?? [];
   const visible = NAV.filter((item) => permissions.includes(item.permission));
 
   return (

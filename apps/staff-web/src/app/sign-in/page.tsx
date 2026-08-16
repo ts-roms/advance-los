@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
 import { useSignIn } from '@los/api-client';
+import { landingRouteFor } from '../landing';
 import { Alert, Button, Card, CardContent, CardHeader, CardTitle, FormField, Input } from '@los/ui';
 
 export default function SignInPage() {
@@ -16,7 +17,13 @@ export default function SignInPage() {
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    signIn.mutate({ email, password }, { onSuccess: () => router.push('/queue') });
+    // Routed by what the user may do, not to a fixed page. An administrator
+    // holds none of the lending permissions, and landing them on the work
+    // queue greets them with a refusal that reads like a broken sign-in.
+    signIn.mutate(
+      { email, password },
+      { onSuccess: (result) => router.push(landingRouteFor(result.permissions)) },
+    );
   }
 
   return (

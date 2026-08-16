@@ -12,16 +12,6 @@
       "port": 3001
     },
     {
-      "name": "admin-web",
-      "runtimeExecutable": "npx",
-      "runtimeArgs": [
-        "nx",
-        "dev",
-        "admin-web"
-      ],
-      "port": 3002
-    },
-    {
       "name": "customer-web",
       "runtimeExecutable": "npx",
       "runtimeArgs": [
