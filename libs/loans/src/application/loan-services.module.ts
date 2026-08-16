@@ -4,6 +4,7 @@ import { PaymentsModule } from '@los/payments';
 import { BookingService } from './booking.service';
 import { PaymentPostingService } from './payment-posting.service';
 import { ServicingJobsService } from './servicing-jobs.service';
+import { CollectionsService } from './collections.service';
 
 /**
  * The servicing context's services, without its HTTP surface.
@@ -17,7 +18,7 @@ import { ServicingJobsService } from './servicing-jobs.service';
  */
 @Module({
   imports: [LoanProductsModule, PaymentsModule],
-  providers: [BookingService, PaymentPostingService, ServicingJobsService],
-  exports: [BookingService, PaymentPostingService, ServicingJobsService],
+  providers: [BookingService, PaymentPostingService, ServicingJobsService, CollectionsService],
+  exports: [BookingService, PaymentPostingService, ServicingJobsService, CollectionsService],
 })
 export class LoanServicesModule {}

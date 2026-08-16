@@ -1,0 +1,131 @@
+/// Working delinquent accounts.
+///
+/// A case is opened when a loan falls into arrears and closed when it is cured
+/// or written off. It is the unit of work assigned to an officer — the loan
+/// itself is not, because a loan that goes delinquent, cures, and goes
+/// delinquent again is two pieces of work with two histories, and collapsing
+/// them into one row loses which activity belonged to which episode.
+
+enum CollectionCaseStatus {
+  OPEN
+  /// A promise to pay is outstanding and not yet due.
+  PROMISED
+  /// Brought current. Kept rather than deleted: how an account was cured is
+  /// exactly what informs the next episode.
+  CURED
+  /// Escalated beyond routine collection.
+  LEGAL
+  WRITTEN_OFF
+
+  @@map("collection_case_status")
+}
+
+enum CollectionActivityType {
+  CALL
+  SMS
+  EMAIL
+  LETTER
+  FIELD_VISIT
+  /// A commitment to pay by a date. Carries `promisedAmount` and `promisedDate`.
+  PROMISE_TO_PAY
+  /// The promise was not kept.
+  PROMISE_BROKEN
+  PAYMENT_RECEIVED
+  NOTE
+  ESCALATION
+
+  @@map("collection_activity_type")
+}
+
+enum ContactOutcome {
+  REACHED
+  NO_ANSWER
+  WRONG_NUMBER
+  REFUSED_TO_PAY
+  DISPUTED
+  /// Reached someone else who undertook to pass the message on.
+  THIRD_PARTY
+  NOT_APPLICABLE
+
+  @@map("contact_outcome")
+}
+
+model CollectionCase {
+  id         String @id @default(uuid(7))
+  caseNumber String @unique
+
+  loanAccountId String
+  loanAccount   LoanAccount @relation(fields: [loanAccountId], references: [id], onDelete: Restrict)
+
+  status CollectionCaseStatus @default(OPEN)
+
+  /// Days past due when the case was opened, kept as the record of severity at
+  /// the time. The loan's current DPD moves; this does not.
+  openedAtDaysPastDue Int
+  openedAt            DateTime @default(now())
+
+  /// Amount in arrears when opened, for the same reason.
+  amountOverdueAtOpen Decimal @db.Decimal(20, 4)
+  currency            String  @db.Char(3)
+
+  assignedToStaffId String?
+  assignedAt        DateTime?
+
+  /// The next commitment the borrower has given, if any. Denormalised from the
+  /// activity log so the queue can be sorted by it without replaying activities
+  /// for every row.
+  promisedAmount Decimal?  @db.Decimal(20, 4)
+  promisedDate   DateTime? @db.Date
+
+  closedAt     DateTime?
+  closedReason String?
+
+  activities CollectionActivity[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // One open case per loan. A second would split the history of a single
+  // episode across two records and make "who is working this?" ambiguous.
+  @@index([status, assignedToStaffId])
+  @@index([loanAccountId, status])
+  @@index([promisedDate])
+  @@map("collection_case")
+}
+
+/// Everything done on a case. Append-only — see the migration.
+///
+/// A collection history is evidence: of what was said, when, and by whom. It is
+/// read in disputes and in regulatory review, and an editable one proves
+/// nothing.
+model CollectionActivity {
+  id     String         @id @default(uuid(7))
+  caseId String
+  case   CollectionCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  type    CollectionActivityType
+  outcome ContactOutcome         @default(NOT_APPLICABLE)
+
+  /// What was said or done, in the officer's words.
+  note String?
+
+  /// For PROMISE_TO_PAY.
+  promisedAmount Decimal?  @db.Decimal(20, 4)
+  promisedDate   DateTime? @db.Date
+
+  /// Who was actually spoken to, where that is not the borrower.
+  contactedPerson String?
+  contactedNumber String?
+
+  performedByStaffId String?
+  performedBySystem  String?
+  occurredAt         DateTime @default(now())
+
+  correlationId String?
+
+  createdAt DateTime @default(now())
+
+  @@index([caseId, occurredAt])
+  @@index([type, occurredAt])
+  @@map("collection_activity")
+}

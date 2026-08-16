@@ -260,6 +260,7 @@ model LoanAccount {
   ledgerEntries LedgerEntry[]
   disbursements Disbursement[]
   payments      Payment[]
+  collectionCases CollectionCase[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

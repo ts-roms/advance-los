@@ -34,6 +34,7 @@ import { ApiErrorCode, PROCESS_COORDINATOR, type ProcessCoordinator } from '@los
 import { BookingService } from '../application/booking.service';
 import { PaymentPostingService } from '../application/payment-posting.service';
 import { ServicingJobsService } from '../application/servicing-jobs.service';
+import { CollectionsService } from '../application/collections.service';
 
 export class SignContractDto {
   @IsString() @MinLength(2) @MaxLength(200) signatoryName!: string;
@@ -50,6 +51,67 @@ export class DisburseDto {
   beneficiaryAccountNumber!: string;
 
   @IsOptional() @IsString() @MaxLength(100) beneficiaryBank?: string;
+}
+
+/** A plain decimal string. Money never crosses this boundary as a JSON number. */
+const DECIMAL_PATTERN = /^\d{1,15}(\.\d{1,4})?$/;
+
+export class CollectionQueueDto {
+  /** A staff id, `me`, or `UNASSIGNED`. */
+  @IsOptional() @IsString() @MaxLength(64) assignment?: string;
+
+  @IsOptional() @IsIn(['OPEN', 'PROMISED', 'CURED', 'LEGAL', 'WRITTEN_OFF']) status?: string;
+}
+
+export class AssignCaseDto {
+  /** Omit to unassign — returning a case to the pool is a real action. */
+  @IsOptional() @IsString() @MaxLength(64) staffId?: string;
+}
+
+export class LogActivityDto {
+  @IsIn([
+    'CALL',
+    'SMS',
+    'EMAIL',
+    'LETTER',
+    'FIELD_VISIT',
+    'PROMISE_TO_PAY',
+    'PROMISE_BROKEN',
+    'PAYMENT_RECEIVED',
+    'NOTE',
+    'ESCALATION',
+  ])
+  type!: string;
+
+  @IsOptional()
+  @IsIn([
+    'REACHED',
+    'NO_ANSWER',
+    'WRONG_NUMBER',
+    'REFUSED_TO_PAY',
+    'DISPUTED',
+    'THIRD_PARTY',
+    'NOT_APPLICABLE',
+  ])
+  outcome?: string;
+
+  @IsOptional() @IsString() @MaxLength(2000) note?: string;
+
+  @IsOptional() @IsString() @Matches(DECIMAL_PATTERN) promisedAmount?: string;
+  @IsOptional() @IsISO8601() promisedDate?: string;
+
+  @IsOptional() @IsString() @MaxLength(200) contactedPerson?: string;
+  @IsOptional() @IsString() @MaxLength(40) contactedNumber?: string;
+}
+
+export class WaivePenaltyDto {
+  @IsString() @Matches(DECIMAL_PATTERN) amount!: string;
+
+  /**
+   * Required. Forgiving a charge is a concession the institution has to be able
+   * to justify later, and "why" is the whole of that justification.
+   */
+  @IsString() @MinLength(8) @MaxLength(500) reason!: string;
 }
 
 export class RunServicingDto {
@@ -134,6 +196,7 @@ export class LoansController {
     private readonly booking: BookingService,
     private readonly payments: PaymentPostingService,
     private readonly servicing: ServicingJobsService,
+    private readonly collections: CollectionsService,
     @Inject(PROCESS_COORDINATOR) private readonly coordinator: ProcessCoordinator,
   ) {}
 
@@ -228,9 +291,107 @@ export class LoansController {
 
   @Get('collections')
   @RequirePermissions(PERMISSIONS.COLLECTION_READ)
-  @ApiOperation({ summary: 'Delinquent accounts, worst first.' })
-  async collections() {
-    return { items: await this.servicing.delinquentAccounts() };
+  @ApiOperation({
+    summary: 'The collections queue, worst first.',
+    description:
+      'Open cases, ordered by days past due and then by the oldest promise, so a broken ' +
+      'commitment surfaces ahead of an account nobody has spoken to yet.',
+  })
+  async collectionQueue(@Query() query: CollectionQueueDto, @CurrentUser() staff: AuthSubject) {
+    const seesAllBranches = staff.permissions.includes(PERMISSIONS.APPLICATION_READ_ALL_BRANCHES);
+
+    return {
+      items: await this.collections.queue({
+        assignment: query.assignment === 'me' ? staff.staffId : query.assignment,
+        status: query.status,
+        branchScope: seesAllBranches ? null : staff.branchId,
+      }),
+    };
+  }
+
+  @Post('collections/sync')
+  @RequirePermissions(PERMISSIONS.COLLECTION_ASSIGN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Open cases for newly delinquent loans and close cured ones.',
+    description:
+      'Normally part of the nightly run. Idempotent: a partial unique index allows only one ' +
+      'open case per loan.',
+  })
+  async syncCollections() {
+    return this.collections.syncCases();
+  }
+
+  @Get('collections/:caseId')
+  @RequirePermissions(PERMISSIONS.COLLECTION_READ)
+  @ApiOperation({ summary: 'One case with its full activity history.' })
+  async collectionCase(@Param('caseId') caseId: string) {
+    return this.collections.getCase(caseId);
+  }
+
+  @Post('collections/:caseId/assign')
+  @RequirePermissions(PERMISSIONS.COLLECTION_ASSIGN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Assign a case to an officer, or unassign it.',
+    description:
+      'Supervisory, and deliberately not held by the collections officer: deciding whose case ' +
+      'load this lands on is a decision about someone else’s work.',
+  })
+  async assignCase(@Param('caseId') caseId: string, @Body() body: AssignCaseDto) {
+    return this.collections.assign(caseId, body.staffId ?? null);
+  }
+
+  @Post('collections/:caseId/activities')
+  @RequirePermissions(PERMISSIONS.COLLECTION_ACT)
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Record a call, a message, a visit or a promise to pay.',
+    description:
+      'The activity log is append-only at the database level: it is evidence of what was said ' +
+      'and when, read in disputes and in regulatory review, and an editable one proves nothing.',
+  })
+  async logActivity(
+    @Param('caseId') caseId: string,
+    @Body() body: LogActivityDto,
+    @CurrentUser() staff: AuthSubject,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.collections.logActivity(caseId, {
+      type: body.type,
+      outcome: body.outcome,
+      note: body.note ?? null,
+      promisedAmount: body.promisedAmount ?? null,
+      promisedDate: body.promisedDate ?? null,
+      contactedPerson: body.contactedPerson ?? null,
+      contactedNumber: body.contactedNumber ?? null,
+      staffId: staff.staffId,
+      correlationId: request.correlationId ?? null,
+    });
+  }
+
+  @Post('collections/:caseId/waive-penalty')
+  @RequirePermissions(PERMISSIONS.PENALTY_WAIVE)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Forgive penalty charges on this account.',
+    description:
+      'A concession, not a correction: it posts a PENALTY_WAIVER rather than a REVERSAL, ' +
+      'because the ledger should show the institution chose to give something up — a ' +
+      'different fact from the charge having been a mistake.',
+  })
+  async waivePenalty(
+    @Param('caseId') caseId: string,
+    @Body() body: WaivePenaltyDto,
+    @CurrentUser() staff: AuthSubject,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.collections.waivePenalty(caseId, {
+      amount: body.amount,
+      reason: body.reason,
+      staffId: staff.staffId,
+      correlationId: request.correlationId ?? null,
+    });
   }
 
   @Post('servicing/run')

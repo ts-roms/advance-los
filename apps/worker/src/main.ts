@@ -7,7 +7,7 @@ import { NativeConnection, Worker } from '@temporalio/worker';
 import { PrismaService } from '@los/database';
 import { AssessmentService } from '@los/credit';
 import { createOriginationActivities } from '@los/workflow';
-import { ServicingJobsService } from '@los/loans';
+import { CollectionsService, ServicingJobsService } from '@los/loans';
 import { startServicingScheduler } from './app/servicing-scheduler';
 import { WorkerModule } from './app/worker.module';
 
@@ -37,6 +37,7 @@ async function bootstrap(): Promise<void> {
   const prisma = app.get(PrismaService);
   const assessments = app.get(AssessmentService);
   const servicing = app.get(ServicingJobsService);
+  const collections = app.get(CollectionsService);
 
   const address = process.env['TEMPORAL_ADDRESS'] ?? 'localhost:7233';
   const namespace = process.env['TEMPORAL_NAMESPACE'] ?? 'default';
@@ -73,7 +74,7 @@ async function bootstrap(): Promise<void> {
   // Started alongside the Temporal worker rather than as its own deployable:
   // it is the same background process, the same database connection, and the
   // same shutdown path.
-  const scheduler = startServicingScheduler(servicing, {
+  const scheduler = startServicingScheduler(servicing, collections, {
     hourUtc: Number(process.env['SERVICING_RUN_HOUR_UTC'] ?? 18),
   });
 

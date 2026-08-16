@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useSession, useSignOut } from '@los/api-client';
 import { Button, Skeleton } from '@los/ui';
-import { Banknote, Inbox, LogOut, Plus } from 'lucide-react';
+import { Banknote, Inbox, LogOut, PhoneCall, Plus } from 'lucide-react';
 
 interface NavItem {
   href: string;
@@ -18,6 +18,7 @@ interface NavItem {
 const NAV: NavItem[] = [
   { href: '/queue', label: 'Work queue', icon: Inbox, permission: 'application.read' },
   { href: '/loans', label: 'Loans', icon: Banknote, permission: 'loan.read' },
+  { href: '/collections', label: 'Collections', icon: PhoneCall, permission: 'collection.read' },
   { href: '/applications/new', label: 'New application', icon: Plus, permission: 'application.create' },
 ];
 

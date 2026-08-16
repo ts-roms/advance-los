@@ -268,6 +268,44 @@ export interface ProductVersionResponse {
   approvedAt: string | null;
 }
 
+export interface CollectionCaseRow {
+  id: string;
+  caseNumber: string;
+  status: string;
+  loanId: string;
+  loanNumber: string;
+  borrowerName: string;
+  mobileNumber: string;
+  daysPastDue: number;
+  currency: string;
+  amountOverdue: string;
+  assignedToStaffId: string | null;
+  promisedAmount: string | null;
+  promisedDate: string | null;
+  promiseBroken: boolean;
+  lastActivity: { type: string; outcome: string; at: string } | null;
+  openedAt: string;
+}
+
+export interface CollectionCaseDetail extends Omit<CollectionCaseRow, 'promiseBroken' | 'lastActivity' | 'amountOverdue'> {
+  email: string;
+  amountOverdueAtOpen: string;
+  penaltyBalance: string;
+  closedAt: string | null;
+  closedReason: string | null;
+  activities: {
+    id: string;
+    type: string;
+    outcome: string;
+    note: string | null;
+    promisedAmount: string | null;
+    promisedDate: string | null;
+    contactedPerson: string | null;
+    performedByStaffId: string | null;
+    occurredAt: string;
+  }[];
+}
+
 export interface PortalSessionResponse {
   authenticated: boolean;
   customer?: {

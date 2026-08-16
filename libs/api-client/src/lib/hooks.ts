@@ -16,6 +16,8 @@ import type {
   AdminProductResponse,
   ProductVersionResponse,
   PortalSessionResponse,
+  CollectionCaseRow,
+  CollectionCaseDetail,
   PortalApplicationResponse,
   PortalLoanResponse,
   QueueFilters,
@@ -71,6 +73,8 @@ export const queryKeys = {
   recordedCredit: (id: string) => ['applications', id, 'credit'] as const,
   pendingApproval: (id: string) => ['applications', id, 'approval'] as const,
   adminProducts: ['admin', 'products'] as const,
+  collections: (query: string) => ['collections', query] as const,
+  collectionCase: (id: string) => ['collections', 'case', id] as const,
   portalSession: ['portal', 'session'] as const,
   portalApplications: ['portal', 'applications'] as const,
   portalApplication: (id: string) => ['portal', 'applications', id] as const,
@@ -574,6 +578,84 @@ export function useReversePayment(loanId: string) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.loanPayments(loanId) });
       void queryClient.invalidateQueries({ queryKey: ['loans'] });
     },
+  });
+}
+
+export function useCollectionsQueue(filters: { assignment?: string; status?: string }) {
+  const client = useApiClient();
+  const query = toQueryString({ ...filters });
+
+  return useQuery<{ items: CollectionCaseRow[] }, RequestError>({
+    queryKey: queryKeys.collections(query),
+    queryFn: () => client.get<{ items: CollectionCaseRow[] }>(`/api/v1/collections${query}`),
+    // A shared work queue: another officer picking up a case should appear
+    // without a manual refresh.
+    staleTime: 15_000,
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useCollectionCase(id: string | null) {
+  const client = useApiClient();
+  return useQuery<CollectionCaseDetail, RequestError>({
+    queryKey: queryKeys.collectionCase(id ?? ''),
+    queryFn: () => client.get<CollectionCaseDetail>(`/api/v1/collections/${id}`),
+    enabled: Boolean(id),
+  });
+}
+
+/** Every collections mutation moves both the case and the queue it sits in. */
+function useCaseMutationSuccess(caseId: string) {
+  const queryClient = useQueryClient();
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.collectionCase(caseId) });
+    void queryClient.invalidateQueries({ queryKey: ['collections'] });
+    void queryClient.invalidateQueries({ queryKey: ['loans'] });
+  };
+}
+
+export interface LogActivityInput {
+  type: string;
+  outcome?: string;
+  note?: string;
+  promisedAmount?: string;
+  promisedDate?: string;
+  contactedPerson?: string;
+}
+
+export function useLogCollectionActivity(caseId: string) {
+  const client = useApiClient();
+  const onSuccess = useCaseMutationSuccess(caseId);
+
+  return useMutation<CollectionCaseDetail, RequestError, LogActivityInput>({
+    mutationFn: (input) =>
+      client.post<CollectionCaseDetail>(`/api/v1/collections/${caseId}/activities`, input),
+    retry: false,
+    onSuccess,
+  });
+}
+
+export function useAssignCase(caseId: string) {
+  const client = useApiClient();
+  const onSuccess = useCaseMutationSuccess(caseId);
+
+  return useMutation<CollectionCaseDetail, RequestError, { staffId?: string }>({
+    mutationFn: (input) =>
+      client.post<CollectionCaseDetail>(`/api/v1/collections/${caseId}/assign`, input),
+    retry: false,
+    onSuccess,
+  });
+}
+
+export function useWaivePenalty(caseId: string) {
+  const client = useApiClient();
+  const onSuccess = useCaseMutationSuccess(caseId);
+
+  return useMutation<CollectionCaseDetail, RequestError, { amount: string; reason: string }>({
+    mutationFn: (input) =>
+      client.post<CollectionCaseDetail>(`/api/v1/collections/${caseId}/waive-penalty`, input),
+    retry: false,
+    onSuccess,
   });
 }
 

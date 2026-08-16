@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import type { ServicingJobsService } from '@los/loans';
+import type { CollectionsService, ServicingJobsService } from '@los/loans';
 
 /**
  * Runs the daily servicing pass.
@@ -17,6 +17,7 @@ import type { ServicingJobsService } from '@los/loans';
  */
 export function startServicingScheduler(
   servicing: ServicingJobsService,
+  collections: CollectionsService,
   options: { hourUtc: number; intervalMs?: number } = { hourUtc: 18 },
 ): { stop: () => void } {
   const logger = new Logger('ServicingScheduler');
@@ -44,6 +45,14 @@ export function startServicingScheduler(
         // Another replica claimed the date. Normal, and not worth an error.
         logger.log(`Servicing for ${today} is held by another worker.`);
         return;
+      }
+
+      // Cases open after ageing, not before: a loan is only delinquent once the
+      // run has aged it, and opening a case first would open one for an account
+      // that this very pass is about to find current.
+      const cases = await collections.syncCases();
+      if (cases.opened > 0 || cases.cured > 0) {
+        logger.log(`Collections: ${cases.opened} case(s) opened, ${cases.cured} cured`);
       }
 
       logger.log(
