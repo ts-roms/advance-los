@@ -25,10 +25,12 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  ConfirmDialog,
   FieldValue,
   FormField,
   Input,
   Skeleton,
+  notify,
 } from '@los/ui';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { fieldLabel, fieldValue, formatDateTime, isLongText } from '../../_lib/format';
@@ -40,6 +42,18 @@ export default function ChangeDetailPage() {
   const session = useSession();
 
   const [note, setNote] = React.useState('');
+
+  /**
+   * Which decision is awaiting confirmation.
+   *
+   * Approving writes to the live configuration in the same moment, and
+   * rejecting ends somebody else's request — neither should be one stray click
+   * away. The dialog is `AlertDialog` underneath, so an outside click cannot
+   * dismiss it into an accidental decision.
+   */
+  const [confirming, setConfirming] = React.useState<'approve' | 'reject' | 'withdraw' | null>(
+    null,
+  );
 
   const approve = useApproveChange(params.id ?? '');
   const reject = useRejectChange(params.id ?? '');
@@ -244,17 +258,15 @@ export default function ChangeDetailPage() {
 
             <div className="flex flex-wrap items-center gap-2">
               <Button
-                loading={approve.isPending}
-                disabled={reject.isPending || request.drifted.length > 0}
-                onClick={() => approve.mutate({ note: note.trim() || undefined })}
+                disabled={reject.isPending || approve.isPending || request.drifted.length > 0}
+                onClick={() => setConfirming('approve')}
               >
                 Approve and apply
               </Button>
               <Button
-                variant="outline"
-                loading={reject.isPending}
-                disabled={approve.isPending || note.trim().length < 4}
-                onClick={() => reject.mutate({ note: note.trim() })}
+                variant="destructive"
+                disabled={approve.isPending || reject.isPending || note.trim().length < 4}
+                onClick={() => setConfirming('reject')}
               >
                 Reject
               </Button>
@@ -275,15 +287,89 @@ export default function ChangeDetailPage() {
 
       {mayWithdraw ? (
         <div>
-          <Button
-            variant="ghost"
-            loading={withdraw.isPending}
-            onClick={() => withdraw.mutate()}
-          >
+          <Button variant="ghost" onClick={() => setConfirming('withdraw')}>
             Withdraw this request
           </Button>
         </div>
       ) : null}
+
+      {/* The dialog stays open, with the button in a loading state, until the
+          request actually resolves. Closing on click would show a decision the
+          server has not agreed to yet. */}
+      <ConfirmDialog
+        open={confirming === 'approve'}
+        onOpenChange={(open) => !open && setConfirming(null)}
+        title={`Approve ${request.reference}?`}
+        description="This writes the change to the live configuration immediately and cannot be undone. Reversing it means raising a new change and having somebody else approve that."
+        confirmLabel="Approve and apply"
+        loading={approve.isPending}
+        onConfirm={() =>
+          approve.mutate(
+            { note: note.trim() || undefined },
+            {
+              onSuccess: () => {
+                setConfirming(null);
+                notify.success(
+                  `${request.reference} applied`,
+                  `${ADMIN_CHANGE_ENTITY_LABEL[request.entity as AdminChangeEntity]} · ${request.targetLabel}`,
+                );
+              },
+              // Left open on failure so the error below is read in context
+              // rather than appearing on a screen the user has moved past.
+              onError: () => setConfirming(null),
+            },
+          )
+        }
+      >
+        <div className="rounded-md border border-border bg-muted/40 p-3 text-sm">
+          <p className="font-medium">{request.targetLabel}</p>
+          <p className="mt-1 text-muted-foreground">
+            {request.changes.length} {request.changes.length === 1 ? 'field' : 'fields'} change ·
+            raised by {request.requestedByName ?? 'unknown'}
+          </p>
+        </div>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirming === 'reject'}
+        onOpenChange={(open) => !open && setConfirming(null)}
+        title={`Reject ${request.reference}?`}
+        description="Nothing is written to the record. The person who raised it will see your note and can raise a new change."
+        confirmLabel="Reject"
+        intent="destructive"
+        loading={reject.isPending}
+        onConfirm={() =>
+          reject.mutate(
+            { note: note.trim() },
+            {
+              onSuccess: () => {
+                setConfirming(null);
+                notify.info(`${request.reference} rejected`, note.trim());
+              },
+              onError: () => setConfirming(null),
+            },
+          )
+        }
+      />
+
+      <ConfirmDialog
+        open={confirming === 'withdraw'}
+        onOpenChange={(open) => !open && setConfirming(null)}
+        title={`Withdraw ${request.reference}?`}
+        description="It leaves the approval queue and nothing is applied. You can raise the change again afterwards."
+        confirmLabel="Withdraw"
+        intent="destructive"
+        loading={withdraw.isPending}
+        onConfirm={() =>
+          withdraw.mutate(undefined, {
+            onSuccess: () => {
+              setConfirming(null);
+              notify.info(`${request.reference} withdrawn`);
+            },
+            onError: () => setConfirming(null),
+          })
+        }
+      />
     </div>
   );
 }

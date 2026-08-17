@@ -4,7 +4,36 @@ import * as React from 'react';
 import Link from 'next/link';
 import { RequestError, useRaiseChangeForApproval } from '@los/api-client';
 import type { AdminChangeEntity, AdminChangeOperation } from '@los/shared';
-import { Alert, Button, FormField, Input } from '@los/ui';
+import { z } from 'zod';
+import {
+  Alert,
+  Button,
+  Form,
+  Input,
+  SchemaFormField,
+  notify,
+  useForm,
+  zodResolver,
+} from '@los/ui';
+
+/**
+ * The reason is the only field this component owns.
+ *
+ * Stated as a schema rather than an inline length check so the rule lives in
+ * one place and the message comes from the same resolver every other field
+ * uses. Eight characters is not arbitrary: it is short enough not to obstruct
+ * and long enough to rule out "fix" and "asdf", which is what an unconstrained
+ * mandatory-reason box collects.
+ */
+const reasonSchema = z.object({
+  changeReason: z
+    .string()
+    .trim()
+    .min(8, 'Give at least a few words — the approver reads this before deciding.')
+    .max(500, 'Keep it under 500 characters.'),
+});
+
+type ReasonValues = z.infer<typeof reasonSchema>;
 
 export interface ProposeChangeProps {
   entity: AdminChangeEntity;
@@ -46,18 +75,22 @@ export function ProposeChange({
   onCancel,
   submitLabel = 'Submit for approval',
 }: ProposeChangeProps) {
-  const [reason, setReason] = React.useState('');
   const [raisedReference, setRaisedReference] = React.useState<string | null>(null);
 
   const raise = useRaiseChangeForApproval();
-
   const pending = raise.isPending;
   const error = raise.error;
 
-  const reasonTooShort = reason.trim().length > 0 && reason.trim().length < 8;
+  const form = useForm<ReasonValues>({
+    resolver: zodResolver(reasonSchema),
+    defaultValues: { changeReason: '' },
+    // Validates as the user types once they have made a first attempt, rather
+    // than on every keystroke from empty — which would show "too short" before
+    // anybody had a chance to type anything.
+    mode: 'onTouched',
+  });
 
-  async function onSubmit(event: React.FormEvent) {
-    event.preventDefault();
+  async function onSubmit(fields: ReasonValues) {
     if (pending) return;
 
     try {
@@ -66,7 +99,7 @@ export function ProposeChange({
         operation,
         targetId,
         proposed: values,
-        changeReason: reason.trim(),
+        changeReason: fields.changeReason.trim(),
       });
 
       // Deliberately does *not* call `onDone` here. Closing the panel on
@@ -77,6 +110,7 @@ export function ProposeChange({
       // worst possible moment to say nothing. The caller closes when the person
       // acknowledges instead.
       setRaisedReference(raised.reference);
+      notify.success(`${raised.reference} raised`, 'Awaiting approval. Nothing has changed yet.');
     } catch (caught) {
       // A validation rejection carries per-field messages. Handing them back
       // lets the caller attach each to the input it belongs to rather than
@@ -110,23 +144,23 @@ export function ProposeChange({
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4">
+    <Form form={form} onSubmit={onSubmit}>
       {children}
 
-      <FormField
+      <SchemaFormField
+        name="changeReason"
         label="Why is this changing?"
-        htmlFor="change-reason"
         required
         description="Recorded permanently against the change. The approver reads this before deciding."
-        error={reasonTooShort ? 'Give at least a few words.' : undefined}
       >
-        <Input
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-          placeholder="e.g. Joining the credit team from 1 September."
-          maxLength={500}
-        />
-      </FormField>
+        {(field) => (
+          <Input
+            {...field}
+            placeholder="e.g. Joining the credit team from 1 September."
+            maxLength={500}
+          />
+        )}
+      </SchemaFormField>
 
       {error ? (
         <Alert intent="danger" title="Could not raise the change">
@@ -135,7 +169,9 @@ export function ProposeChange({
       ) : null}
 
       <div className="flex items-center gap-2">
-        <Button type="submit" loading={pending} disabled={reason.trim().length < 8}>
+        {/* Not disabled on invalid: a submit that silently does nothing reads as
+            a broken button. The resolver blocks it and shows why. */}
+        <Button type="submit" loading={pending}>
           {submitLabel}
         </Button>
         {onCancel ? (
@@ -147,6 +183,6 @@ export function ProposeChange({
           This does not change anything on its own.
         </p>
       </div>
-    </form>
+    </Form>
   );
 }

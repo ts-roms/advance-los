@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiClientProvider, ApiError } from '@los/api-client';
+import { Toaster } from '@los/ui';
 
 /**
  * Client-side providers.
@@ -45,7 +46,12 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <ApiClientProvider baseUrl={baseUrl}>{children}</ApiClientProvider>
+      <ApiClientProvider baseUrl={baseUrl}>
+        {children}
+        {/* Mounted once here rather than per screen, so an action can confirm
+            itself after the panel that triggered it has closed. */}
+        <Toaster />
+      </ApiClientProvider>
     </QueryClientProvider>
   );
 }
